@@ -1,0 +1,423 @@
+import React from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
+import { Slider } from '@astryxdesign/core/Slider';
+import { Stack } from '@astryxdesign/core/Stack';
+import { Switch } from '@astryxdesign/core/Switch';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  DEFAULT_SPLIT_RATIO,
+  useUiStore,
+} from '../store/uiStore';
+import type { ThemeMode } from '../theme/driftTheme';
+
+const DELAY_PRESETS: ReadonlyArray<{ label: string; value: number | 'manual' }> = [
+  { label: '2s', value: 2 },
+  { label: '5s', value: 5 },
+  { label: '10s', value: 10 },
+  { label: 'Manual', value: 'manual' },
+];
+
+const SHORTCUTS: ReadonlyArray<{ label: string; keys: string }> = [
+  { label: 'Command Palette', keys: 'Ctrl+K' },
+  { label: 'Flow / Split / Raw', keys: 'Ctrl+1 / 2 / 3' },
+  { label: 'Pause Lock', keys: 'Ctrl+Shift+P' },
+  { label: 'Undo Last Format', keys: 'Ctrl+Z' },
+  { label: 'Open Settings', keys: 'Ctrl+,' },
+];
+
+export const SettingsDrawer: React.FC = () => {
+  const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const themeMode = useUiStore((s) => s.themeMode);
+  const setThemeMode = useUiStore((s) => s.setThemeMode);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
+  const splitRatio = useUiStore((s) => s.splitRatio);
+  const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
+  const resetSplitRatio = useUiStore((s) => s.resetSplitRatio);
+  const autoFormatEnabled = useUiStore((s) => s.autoFormatEnabled);
+  const setAutoFormatEnabled = useUiStore((s) => s.setAutoFormatEnabled);
+  const pauseLocked = useUiStore((s) => s.pauseLocked);
+  const setPauseLocked = useUiStore((s) => s.setPauseLocked);
+  const idleTimeoutSec = useUiStore((s) => s.idleTimeoutSec);
+  const isManualMode = useUiStore((s) => s.isManualMode);
+  const setIdleTimeoutSec = useUiStore((s) => s.setIdleTimeoutSec);
+  const setManualMode = useUiStore((s) => s.setManualMode);
+  const engineMode = useUiStore((s) => s.engineMode);
+  const setEngineMode = useUiStore((s) => s.setEngineMode);
+  const ollamaUrl = useUiStore((s) => s.ollamaUrl);
+  const setOllamaUrl = useUiStore((s) => s.setOllamaUrl);
+  const ollamaModel = useUiStore((s) => s.ollamaModel);
+  const setOllamaModel = useUiStore((s) => s.setOllamaModel);
+  const stripCodeComments = useUiStore((s) => s.stripCodeComments);
+  const setStripCodeComments = useUiStore((s) => s.setStripCodeComments);
+  const arrowsToTables = useUiStore((s) => s.arrowsToTables);
+  const setArrowsToTables = useUiStore((s) => s.setArrowsToTables);
+
+  const readoutText = isManualMode
+    ? 'Manual'
+    : Number.isInteger(idleTimeoutSec)
+      ? `${idleTimeoutSec}s`
+      : `${idleTimeoutSec.toFixed(1)}s`;
+
+  const hasCustomLayout =
+    sidebarWidth !== DEFAULT_SIDEBAR_WIDTH || splitRatio !== DEFAULT_SPLIT_RATIO;
+
+  return (
+    <Drawer
+      isOpen={settingsOpen}
+      onOpenChange={setSettingsOpen}
+      label="DriftMD Settings"
+      side="end"
+      width={380}
+      padding={0}
+      purpose="info"
+    >
+      <Layout
+        height="fill"
+        header={
+          <DrawerHeader
+            title="Settings"
+            subtitle="Local-first preferences and auto-format rhythm"
+            hasDivider
+            onOpenChange={setSettingsOpen}
+          />
+        }
+        content={
+          <LayoutContent padding={4} isScrollable>
+            <Stack direction="vertical" gap={5} style={{ color: 'var(--text-primary)' }}>
+              {/* 1. Appearance & Workspace Layout */}
+              <Stack direction="vertical" gap={3}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  Appearance & Layout
+                </span>
+
+                <Stack direction="vertical" gap={1.5}>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    Surface theme
+                  </span>
+                  <SegmentedControl
+                    value={themeMode}
+                    onChange={(next) => setThemeMode(next as ThemeMode)}
+                    label="Surface theme"
+                    size="sm"
+                    layout="fill"
+                  >
+                    <SegmentedControlItem value="dark" label="Dark Stone" />
+                    <SegmentedControlItem value="light" label="Warm Stone Paper" />
+                  </SegmentedControl>
+                </Stack>
+
+                <Stack direction="horizontal" hAlign="between" vAlign="center" gap={2}>
+                  <Stack direction="vertical" gap={0.5}>
+                    <span style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
+                      Panel proportions
+                    </span>
+                    <span
+                      className="drift-tabular"
+                      style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}
+                    >
+                      Sidebar {sidebarWidth}px · Split {Math.round(splitRatio)}% /{' '}
+                      {Math.round(100 - splitRatio)}%
+                    </span>
+                  </Stack>
+                  <Button
+                    label="Reset"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={!hasCustomLayout}
+                    onClick={() => {
+                      resetSidebarWidth();
+                      resetSplitRatio();
+                    }}
+                  />
+                </Stack>
+              </Stack>
+
+              <span
+                aria-hidden="true"
+                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
+              />
+
+              {/* 2. Auto-Format Rhythm */}
+              <Stack direction="vertical" gap={3}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  Auto-Format Rhythm
+                </span>
+
+                <Stack direction="horizontal" hAlign="between" vAlign="center">
+                  <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                    Auto-format on pause
+                  </span>
+                  <Switch
+                    label="Auto-format on pause"
+                    isLabelHidden
+                    size="sm"
+                    value={autoFormatEnabled}
+                    onChange={(checked) => setAutoFormatEnabled(checked)}
+                  />
+                </Stack>
+
+                <Stack direction="horizontal" hAlign="between" vAlign="center">
+                  <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
+                    Pause Lock
+                  </span>
+                  <Switch
+                    label="Pause Lock"
+                    isLabelHidden
+                    size="sm"
+                    value={pauseLocked}
+                    onChange={(checked) => setPauseLocked(checked)}
+                  />
+                </Stack>
+
+                <Stack direction="vertical" gap={2}>
+                  <Stack direction="horizontal" hAlign="between" vAlign="center">
+                    <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                      Idle pause delay
+                    </span>
+                    <span
+                      className="drift-tabular drift-mono"
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 500,
+                        color:
+                          !autoFormatEnabled || isManualMode
+                            ? 'var(--text-tertiary)'
+                            : 'var(--accent-sage)',
+                      }}
+                    >
+                      {readoutText}
+                    </span>
+                  </Stack>
+
+                  <Slider
+                    label="Idle pause delay in seconds"
+                    isLabelHidden
+                    valueDisplay="none"
+                    min={1}
+                    max={30}
+                    step={0.5}
+                    width="100%"
+                    isDisabled={isManualMode || !autoFormatEnabled}
+                    value={idleTimeoutSec}
+                    onChange={(val: number | [number, number]) => {
+                      if (typeof val === 'number') setIdleTimeoutSec(val);
+                    }}
+                  />
+
+                  <span
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                      gap: 6,
+                    }}
+                  >
+                    {DELAY_PRESETS.map((preset) => {
+                      const isSelected =
+                        preset.value === 'manual'
+                          ? isManualMode
+                          : !isManualMode && idleTimeoutSec === preset.value;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            if (preset.value === 'manual') {
+                              setManualMode();
+                            } else {
+                              setIdleTimeoutSec(preset.value);
+                            }
+                          }}
+                          style={{
+                            height: 26,
+                            padding: '0 6px',
+                            borderRadius: 6,
+                            border: isSelected
+                              ? '1px solid var(--accent-sage-border)'
+                              : '1px solid var(--border-subtle)',
+                            background: isSelected
+                              ? 'var(--accent-sage-soft)'
+                              : 'var(--surface-hover)',
+                            color: isSelected
+                              ? 'var(--accent-sage)'
+                              : 'var(--text-secondary)',
+                            fontFamily: 'var(--font-sans)',
+                            fontSize: 11.5,
+                            fontWeight: isSelected ? 500 : 400,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </span>
+                </Stack>
+
+                <Stack direction="vertical" gap={2}>
+                  <CheckboxInput
+                    label="Auto-strip /* */ comments"
+                    size="sm"
+                    value={stripCodeComments}
+                    onChange={(checked) => setStripCodeComments(checked)}
+                  />
+                  <CheckboxInput
+                    label="Convert -> arrows to tables"
+                    size="sm"
+                    value={arrowsToTables}
+                    onChange={(checked) => setArrowsToTables(checked)}
+                  />
+                </Stack>
+              </Stack>
+
+              <span
+                aria-hidden="true"
+                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
+              />
+
+              {/* 3. Conversion Engine */}
+              <Stack direction="vertical" gap={3}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  Conversion Engine
+                </span>
+
+                <SegmentedControl
+                  value={engineMode}
+                  onChange={(next) =>
+                    setEngineMode(next as 'local_instant' | 'local_ollama')
+                  }
+                  label="Conversion engine"
+                  size="sm"
+                  layout="fill"
+                >
+                  <SegmentedControlItem value="local_instant" label="Local Instant (<10ms)" />
+                  <SegmentedControlItem value="local_ollama" label="Local AI (Ollama)" />
+                </SegmentedControl>
+
+                {engineMode === 'local_ollama' ? (
+                  <Stack direction="vertical" gap={3}>
+                    <TextInput
+                      label="Ollama endpoint"
+                      size="sm"
+                      width="100%"
+                      value={ollamaUrl}
+                      onChange={(val) => setOllamaUrl(val)}
+                      placeholder="http://localhost:11434"
+                    />
+                    <TextInput
+                      label="Model name"
+                      size="sm"
+                      width="100%"
+                      value={ollamaModel}
+                      onChange={(val) => setOllamaModel(val)}
+                      placeholder="qwen2.5:3b"
+                    />
+                  </Stack>
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    Deterministic offline Rust heuristic converter. Falls back here automatically if
+                    Ollama is unreachable.
+                  </span>
+                )}
+              </Stack>
+
+              <span
+                aria-hidden="true"
+                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
+              />
+
+              {/* 4. Keyboard Shortcuts */}
+              <Stack direction="vertical" gap={2}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  Keyboard Shortcuts
+                </span>
+
+                <Stack direction="vertical" gap={1.5}>
+                  {SHORTCUTS.map((shortcut) => (
+                    <Stack
+                      key={shortcut.label}
+                      direction="horizontal"
+                      hAlign="between"
+                      vAlign="center"
+                      style={{ fontSize: 12.5 }}
+                    >
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {shortcut.label}
+                      </span>
+                      <span
+                        className="drift-mono"
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--text-primary)',
+                          background: 'var(--surface-hover)',
+                          border: '1px solid var(--border-subtle)',
+                          borderRadius: 4,
+                          padding: '1px 6px',
+                        }}
+                      >
+                        {shortcut.keys}
+                      </span>
+                    </Stack>
+                  ))}
+                </Stack>
+              </Stack>
+            </Stack>
+          </LayoutContent>
+        }
+        footer={
+          <LayoutFooter hasDivider padding={3}>
+            <Stack direction="horizontal" hAlign="end" vAlign="center" width="100%">
+              <Button
+                label="Done"
+                variant="secondary"
+                size="sm"
+                onClick={() => setSettingsOpen(false)}
+              />
+            </Stack>
+          </LayoutFooter>
+        }
+      />
+    </Drawer>
+  );
+};

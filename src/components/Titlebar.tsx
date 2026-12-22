@@ -1,0 +1,339 @@
+import React, { useEffect } from 'react';
+import {
+  Copy,
+  Lock,
+  Minus,
+  PanelLeft,
+  Search,
+  Settings,
+  Square,
+  X,
+} from 'lucide-react';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@astryxdesign/core/SegmentedControl';
+import { Stack } from '@astryxdesign/core/Stack';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { WORKSPACE_FILES, WORKSPACE_NAME } from '../data/patternsPlaceholder';
+import { useUiStore, type ViewMode } from '../store/uiStore';
+import {
+  closeWindow,
+  minimizeWindow,
+  startWindowDrag,
+  subscribeWindowMaximized,
+  toggleMaximizeWindow,
+} from '../utils/tauriWindow';
+
+function isInteractiveElement(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('button, a, input, select, textarea, [role="radio"], [role="radiogroup"]'),
+  );
+}
+
+export const Titlebar: React.FC = () => {
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const viewMode = useUiStore((s) => s.viewMode);
+  const setViewMode = useUiStore((s) => s.setViewMode);
+  const activeFileId = useUiStore((s) => s.activeFileId);
+  const pauseLocked = useUiStore((s) => s.pauseLocked);
+  const togglePauseLocked = useUiStore((s) => s.togglePauseLocked);
+  const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const isMaximized = useUiStore((s) => s.isWindowMaximized);
+  const setIsMaximized = useUiStore((s) => s.setIsWindowMaximized);
+
+  const activeFile =
+    WORKSPACE_FILES.find((f) => f.id === activeFileId) ?? WORKSPACE_FILES[0];
+
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let mounted = true;
+    void subscribeWindowMaximized((maximized) => {
+      if (mounted) setIsMaximized(maximized);
+    }).then((unlisten) => {
+      if (mounted) {
+        cleanup = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, [setIsMaximized]);
+
+  const handleToggleMaximize = () => {
+    void toggleMaximizeWindow().then((next) => {
+      if (next !== null) setIsMaximized(next);
+    });
+  };
+
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.buttons !== 1 || isInteractiveElement(e.target)) return;
+    if (e.detail === 2) {
+      e.preventDefault();
+      handleToggleMaximize();
+      return;
+    }
+    void startWindowDrag();
+  };
+
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (isInteractiveElement(e.target)) return;
+    e.preventDefault();
+    handleToggleMaximize();
+  };
+
+  return (
+    <header
+      data-tauri-drag-region
+      onMouseDown={handleHeaderMouseDown}
+      onDoubleClick={handleHeaderDoubleClick}
+      style={{
+        position: 'relative',
+        height: 38,
+        minHeight: 38,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        background: 'var(--surface-shell)',
+        borderBottom: '1px solid var(--border-subtle)',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        zIndex: 'var(--z-chrome)',
+        flexShrink: 0,
+      }}
+    >
+      {/* Left cluster */}
+      <Stack
+        direction="horizontal"
+        vAlign="center"
+        gap={2}
+        paddingInlineStart={2}
+        style={{ minWidth: 0 }}
+      >
+        <IconButton
+          label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+          icon={<PanelLeft size={15} strokeWidth={1.75} />}
+          variant="ghost"
+          size="sm"
+          onClick={toggleSidebar}
+          tooltip={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+        />
+
+        <nav
+          aria-label="Document path"
+          data-tauri-drag-region
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 12.5,
+            lineHeight: 1,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            minWidth: 0,
+          }}
+        >
+          <span style={{ color: 'var(--text-secondary)' }}>{WORKSPACE_NAME}</span>
+          <span style={{ color: 'var(--text-tertiary)' }}>/</span>
+          <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+            {activeFile.name}
+          </span>
+        </nav>
+
+        {activeFile.linkedSource ? (
+          <span
+            data-tauri-drag-region
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              height: 22,
+              padding: '0 8px',
+              marginLeft: 4,
+              borderRadius: 999,
+              background: 'var(--surface-active-item)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: 11.5,
+              fontWeight: 450,
+              color: 'var(--text-secondary)',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: pauseLocked
+                  ? 'var(--state-paused)'
+                  : 'var(--accent-sage)',
+                flexShrink: 0,
+              }}
+            />
+            Watching {activeFile.linkedSource}
+          </span>
+        ) : null}
+      </Stack>
+
+      {/* Center drag-safe spacer holding absolutely centered SegmentedControl */}
+      <Stack
+        direction="horizontal"
+        vAlign="center"
+        hAlign="center"
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          transform: 'translate(-50%, -50%)',
+        }}
+      >
+        <SegmentedControl
+          value={viewMode}
+          onChange={(next) => setViewMode(next as ViewMode, window.innerWidth)}
+          label="Editor view mode"
+          size="sm"
+        >
+          <SegmentedControlItem value="flow" label="Flow" />
+          <SegmentedControlItem value="split" label="Split" />
+          <SegmentedControlItem value="raw" label="Raw" />
+        </SegmentedControl>
+      </Stack>
+
+      {/* Right cluster */}
+      <Stack direction="horizontal" vAlign="center" gap={1} style={{ flexShrink: 0 }}>
+        <Tooltip content="Command palette (Ctrl+K)" placement="below" delay={400}>
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            aria-label="Open command palette"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              height: 24,
+              padding: '0 8px',
+              marginRight: 2,
+              borderRadius: 6,
+              border: '1px solid var(--border-subtle)',
+              background: 'var(--surface-hover)',
+              color: 'var(--text-secondary)',
+              fontSize: 11.5,
+              fontFamily: 'var(--font-sans)',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Search size={12} strokeWidth={1.75} />
+            <span className="drift-mono" style={{ fontSize: 10.5 }}>
+              Ctrl+K
+            </span>
+          </button>
+        </Tooltip>
+
+        <Tooltip
+          content={
+            pauseLocked
+              ? 'Resume auto-format (Ctrl+Shift+P)'
+              : 'Pause auto-format (Ctrl+Shift+P)'
+          }
+          placement="below"
+          delay={400}
+        >
+          <span
+            style={{
+              display: 'inline-flex',
+              borderRadius: 6,
+              color: pauseLocked ? 'var(--state-paused)' : 'var(--text-secondary)',
+              background: pauseLocked
+                ? 'color-mix(in srgb, var(--state-paused) 14%, transparent)'
+                : 'transparent',
+            }}
+          >
+            <IconButton
+              label={pauseLocked ? 'Resume auto-format' : 'Pause auto-format'}
+              icon={
+                <Lock
+                  size={14}
+                  strokeWidth={1.75}
+                  style={{
+                    color: pauseLocked
+                      ? 'var(--state-paused)'
+                      : 'var(--text-secondary)',
+                  }}
+                />
+              }
+              variant="ghost"
+              size="sm"
+              onClick={togglePauseLocked}
+            />
+          </span>
+        </Tooltip>
+
+        <Tooltip content="Settings (Ctrl+,)" placement="below" delay={400}>
+          <IconButton
+            label="Settings"
+            icon={<Settings size={14} strokeWidth={1.75} />}
+            variant="ghost"
+            size="sm"
+            onClick={() => setSettingsOpen(true)}
+          />
+        </Tooltip>
+
+        <span
+          aria-hidden="true"
+          style={{
+            width: 1,
+            height: 14,
+            background: 'var(--border-subtle)',
+            margin: '0 4px',
+            flexShrink: 0,
+          }}
+        />
+
+        {/* Native Windows 11 window controls (40x38px hit targets) */}
+        <Stack direction="horizontal" vAlign="center" gap={0}>
+          <button
+            type="button"
+            className="drift-win-btn"
+            aria-label="Minimize window"
+            onClick={() => void minimizeWindow()}
+          >
+            <Minus size={14} strokeWidth={1.5} />
+          </button>
+
+          <button
+            type="button"
+            className="drift-win-btn"
+            aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
+            onClick={handleToggleMaximize}
+          >
+            {isMaximized ? (
+              <Copy size={11} strokeWidth={1.6} />
+            ) : (
+              <Square size={11} strokeWidth={1.6} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="drift-win-btn drift-win-btn--close"
+            aria-label="Close window"
+            onClick={() => void closeWindow()}
+          >
+            <X size={14} strokeWidth={1.6} />
+          </button>
+        </Stack>
+      </Stack>
+    </header>
+  );
+};

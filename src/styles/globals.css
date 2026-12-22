@@ -1,0 +1,569 @@
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-stone/theme.css";
+@import "@astryxdesign/theme-stone/fonts.css";
+@import "@astryxdesign/core/tailwind-theme.css";
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Dark Stone (Default) */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces (strictly flat, zero gradients) */
+  --surface-shell: #141413;          /* Titlebar, sidebar, status bar, code cards */
+  --surface-canvas: #191918;         /* Main writing canvas */
+  --surface-raw-block: #20201E;      /* Active unconverted raw typing block */
+  --surface-popover: #1E1E1C;        /* Rhythm popover, Command Palette, Drawer, tooltips */
+  --surface-hover: rgba(255, 255, 255, 0.045);
+  --surface-active-item: rgba(255, 255, 255, 0.065);
+  --surface-inline-code: rgba(255, 255, 255, 0.06);
+  --surface-table-header: rgba(255, 255, 255, 0.025);
+  --surface-scrim: rgba(0, 0, 0, 0.45);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);   /* Window chrome, dividers, cards, tables */
+  --border-strong: rgba(255, 255, 255, 0.14);   /* Popover edges, hovered controls */
+  --border-active-raw: #2E2E2B;                 /* Recessed raw typing block */
+
+  /* Typography */
+  --text-primary: #ECEAE4;           /* Headings, body prose, primary labels (never pure #FFF) */
+  --text-secondary: #8E8B82;         /* Breadcrumbs, table headers, status bar, muted icons */
+  --text-tertiary: #636059;          /* Line numbers, placeholders, disabled states */
+
+  /* Accent & State */
+  --accent-sage: #6EA89E;            /* Settling hairline, active dot, active switch */
+  --accent-sage-soft: rgba(110, 168, 158, 0.14); /* Selected preset chip, focus tint */
+  --accent-sage-border: rgba(110, 168, 158, 0.35);
+  --state-paused: #C9A66B;           /* Muted warm amber when Pause Lock is active */
+  --state-danger: #CF6A63;           /* Destructive actions / close hover */
+
+  /* Elevation */
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-palette: 0 20px 56px rgba(0, 0, 0, 0.62);
+
+  /* Typography stacks */
+  --font-sans: 'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Geist Mono', 'Cascadia Code', monospace;
+
+  /* Z-Index Scale */
+  --z-base: 0;
+  --z-chrome: 10;       /* Titlebar, sidebar, status bar */
+  --z-hover-pill: 20;   /* Settled block "Edit Raw" / code "Copy" pills */
+  --z-divider: 25;      /* Interactive panel resize dividers */
+  --z-popover: 40;      /* Auto-Format Rhythm popover */
+  --z-palette: 60;      /* Ctrl+K Command Palette & Settings drawer */
+  --z-resize: 70;       /* Invisible frameless window edge/corner resize handles */
+  --z-tooltip: 80;      /* Tooltips */
+
+  /* Motion */
+  --ease-calm: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Scrollbars (6px subtle translucent thumb over transparent track) */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.11);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.22);
+}
+
+/* Warm Stone Paper (Light Mode) */
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces (strictly flat warm paper — ZERO gradients) */
+  --surface-shell: #EFECE4;          /* Titlebar, sidebar, status bar, code cards */
+  --surface-canvas: #F7F5F0;         /* Main writing canvas */
+  --surface-raw-block: #F0EDE6;      /* Active unconverted raw typing block */
+  --surface-popover: #FAF8F4;        /* Rhythm popover, Command Palette, Drawer */
+  --surface-hover: rgba(31, 30, 27, 0.045);
+  --surface-active-item: rgba(31, 30, 27, 0.065);
+  --surface-inline-code: rgba(31, 30, 27, 0.06);
+  --surface-table-header: rgba(31, 30, 27, 0.03);
+  --surface-scrim: rgba(31, 30, 27, 0.26);
+
+  /* Borders */
+  --border-subtle: rgba(31, 30, 27, 0.09);
+  --border-strong: rgba(31, 30, 27, 0.16);
+  --border-active-raw: #DFDCD3;
+
+  /* Typography */
+  --text-primary: #1F1E1B;           /* Deep charcoal ink (never pure #000) */
+  --text-secondary: #737068;
+  --text-tertiary: #9E9A90;
+
+  /* Accent & State */
+  --accent-sage: #3E7A70;
+  --accent-sage-soft: rgba(62, 122, 112, 0.12);
+  --accent-sage-border: rgba(62, 122, 112, 0.35);
+  --state-paused: #9E7838;
+  --state-danger: #B84A43;
+
+  /* Elevation */
+  --shadow-popover: 0 10px 28px rgba(31, 30, 27, 0.12), 0 1px 4px rgba(31, 30, 27, 0.06);
+  --shadow-palette: 0 20px 48px rgba(31, 30, 27, 0.16);
+
+  /* Scrollbars (6px subtle translucent thumb over transparent track) */
+  --scrollbar-thumb: rgba(31, 30, 27, 0.13);
+  --scrollbar-thumb-hover: rgba(31, 30, 27, 0.25);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    background: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Eliminate browser default focus outlines; enforce crisp sage focus-visible ring */
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-sage);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent-sage-soft);
+    color: var(--text-primary);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent-sage);
+    color: var(--text-primary);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-tertiary);
+    opacity: 1;
+  }
+
+  /* Lock cursor & block accidental text selection during panel resizing */
+  body[data-resizing="col"] {
+    cursor: col-resize !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+
+  body[data-resizing="col"] * {
+    cursor: col-resize !important;
+  }
+
+  /* Thin 6px Chromium / WebView2 custom scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+    transition: background-color 140ms var(--ease-calm);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+}
+
+@layer components {
+  /* Native-like window shell border when unmaximized */
+  .drift-window-shell {
+    width: 100vw;
+    height: 100vh;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--surface-canvas);
+    color: var(--text-primary);
+    position: relative;
+  }
+
+  .drift-window-shell[data-maximized="false"] {
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  }
+
+  /* Sidebar collapse width transition (paused during manual drag) */
+  .drift-sidebar {
+    transition:
+      width 200ms var(--ease-calm),
+      min-width 200ms var(--ease-calm),
+      opacity 160ms var(--ease-calm);
+  }
+
+  .drift-sidebar[data-dragging="true"] {
+    transition: none;
+  }
+
+  /* Interactive draggable resize handle (sidebar edge & split divider) */
+  .drift-resize-handle {
+    position: relative;
+    width: 5px;
+    margin-inline: -2px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    z-index: var(--z-divider);
+    background: transparent;
+    border: none;
+    padding: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    touch-action: none;
+  }
+
+  .drift-resize-handle::after {
+    content: "";
+    width: 1px;
+    height: 100%;
+    background: var(--border-subtle);
+    transition:
+      background-color 140ms var(--ease-calm),
+      width 140ms var(--ease-calm);
+  }
+
+  .drift-resize-handle:hover::after,
+  .drift-resize-handle:focus-visible::after,
+  .drift-resize-handle[data-dragging="true"]::after {
+    width: 2px;
+    background: var(--accent-sage);
+  }
+
+  .drift-resize-handle:focus-visible {
+    outline: none;
+  }
+
+  /* Frameless titlebar window control buttons */
+  .drift-win-btn {
+    width: 40px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition:
+      background-color 120ms var(--ease-calm),
+      color 120ms var(--ease-calm);
+  }
+
+  .drift-win-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .drift-win-btn--close:hover {
+    background: var(--state-danger);
+    color: var(--surface-popover);
+  }
+
+  [data-theme="dark"] .drift-win-btn--close:hover {
+    color: var(--text-primary);
+  }
+
+  /* Cohesive Astryx Dialog / Drawer / Popover surface overrides (no white flash or double border) */
+  .astryx-dialog {
+    background: var(--surface-popover) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: 10px !important;
+    box-shadow: var(--shadow-palette) !important;
+    overflow: hidden !important;
+  }
+
+  .astryx-dialog::backdrop {
+    background: var(--surface-scrim);
+    backdrop-filter: blur(2px);
+  }
+
+  .astryx-drawer {
+    background: var(--surface-popover) !important;
+    color: var(--text-primary) !important;
+    border-left: 1px solid var(--border-strong) !important;
+    box-shadow: var(--shadow-palette) !important;
+  }
+
+  .astryx-drawer::backdrop {
+    background: var(--surface-scrim);
+    backdrop-filter: blur(2px);
+  }
+
+  /* Borderless inputs inside framed surfaces (raw editor & palette search) */
+  .drift-bare-input:focus-visible {
+    outline: none;
+  }
+
+  .drift-palette-search {
+    transition: border-color 140ms var(--ease-calm);
+  }
+
+  .drift-palette-search:focus-within {
+    border-bottom-color: var(--accent-sage-border);
+  }
+
+  /* Editorial prose styling */
+  .drift-prose {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--text-primary);
+    max-width: 720px;
+  }
+
+  .drift-prose h1 {
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.28;
+    letter-spacing: -0.025em;
+    margin: 0 0 16px;
+    color: var(--text-primary);
+  }
+
+  .drift-prose h2 {
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.32;
+    letter-spacing: -0.02em;
+    margin: 28px 0 10px;
+    color: var(--text-primary);
+  }
+
+  .drift-prose h3 {
+    font-size: 16.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    margin: 20px 0 8px;
+    color: var(--text-primary);
+  }
+
+  .drift-prose p {
+    margin: 0 0 14px;
+  }
+
+  .drift-prose ul,
+  .drift-prose ol {
+    margin: 0 0 14px;
+    padding-left: 22px;
+  }
+
+  .drift-prose li {
+    margin: 4px 0;
+  }
+
+  .drift-prose strong {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  /* Calibrated inline code pill (zero horizontal margin so punctuation sits naturally) */
+  .drift-inline-code,
+  .drift-prose :not(pre) > code {
+    font-family: var(--font-mono);
+    font-size: 0.87em;
+    font-weight: 400;
+    line-height: 1.2;
+    padding: 1px 5px;
+    margin: 0;
+    border-radius: 4px;
+    background: var(--surface-inline-code);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-variant-ligatures: contextual;
+  }
+
+  /* Code block card */
+  .drift-code-card {
+    background: var(--surface-shell);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    margin: 12px 0 16px;
+  }
+
+  .drift-code-card pre {
+    margin: 0;
+    padding: 10px 16px 14px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 1.62;
+    overflow-x: auto;
+    font-variant-ligatures: contextual;
+    color: var(--text-primary);
+  }
+
+  .drift-code-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px 4px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  /* Hairline Markdown table */
+  .drift-table-wrap {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    margin: 12px 0 16px;
+  }
+
+  .drift-table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .drift-table-wrap thead tr {
+    background: var(--surface-table-header);
+  }
+
+  .drift-table-wrap th {
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--text-secondary);
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .drift-table-wrap td {
+    padding: 10px 14px;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+
+  .drift-table-wrap tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  /* Active unconverted raw typing block */
+  .drift-raw-block {
+    position: relative;
+    background: var(--surface-raw-block);
+    border: 1px solid var(--border-active-raw);
+    border-radius: 8px;
+    padding: 14px 18px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 1.65;
+    font-variant-ligatures: contextual;
+    color: var(--text-primary);
+    transition: border-color 140ms var(--ease-calm);
+  }
+
+  .drift-raw-block:focus-within {
+    border-color: var(--accent-sage-border);
+  }
+
+  /* 2px vertical sage settling hairline along left gutter */
+  .drift-settling-hairline {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent-sage);
+    transform-origin: top;
+    transform: scaleY(var(--settle-progress, 0));
+    pointer-events: none;
+  }
+
+  .drift-settling-hairline--animating {
+    animation-name: drift-settle-scale;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+  }
+
+  .drift-settle-label {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    transition: opacity 180ms var(--ease-calm);
+  }
+
+  .drift-settle-wash {
+    animation: drift-sage-wash 300ms var(--ease-calm) forwards;
+  }
+
+  .drift-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .drift-mono {
+    font-family: var(--font-mono);
+    font-variant-ligatures: contextual;
+  }
+}
+
+@keyframes drift-settle-scale {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes drift-sage-wash {
+  from {
+    background-color: var(--accent-sage-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drift-sidebar {
+    transition: none;
+  }
+
+  .drift-settling-hairline--animating {
+    animation: none;
+  }
+
+  .drift-settle-wash {
+    animation: none;
+  }
+
+  .drift-settle-label {
+    transition: opacity 80ms linear;
+  }
+}

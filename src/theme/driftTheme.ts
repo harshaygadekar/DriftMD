@@ -1,0 +1,126 @@
+import { defineTheme } from '@astryxdesign/core/theme';
+import { stoneTheme } from '@astryxdesign/theme-stone';
+
+export type ThemeMode = 'dark' | 'light';
+
+export const DRIFT_TOKENS = {
+  dark: {
+    shell: '#141413',
+    canvas: '#191918',
+    rawBlock: '#20201E',
+    popover: '#1E1E1C',
+    hover: 'rgba(255, 255, 255, 0.045)',
+    activeItem: 'rgba(255, 255, 255, 0.065)',
+    inlineCode: 'rgba(255, 255, 255, 0.06)',
+    tableHeader: 'rgba(255, 255, 255, 0.025)',
+    borderSubtle: 'rgba(255, 255, 255, 0.08)',
+    borderStrong: 'rgba(255, 255, 255, 0.14)',
+    borderRaw: '#2E2E2B',
+    textPrimary: '#ECEAE4',
+    textSecondary: '#8E8B82',
+    textTertiary: '#636059',
+    accent: '#6EA89E',
+    accentSoft: 'rgba(110, 168, 158, 0.14)',
+    accentBorder: 'rgba(110, 168, 158, 0.35)',
+    statePaused: '#C9A66B',
+    stateDanger: '#CF6A63',
+    shadowPopover: '0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32)',
+    shadowPalette: '0 20px 56px rgba(0, 0, 0, 0.62)',
+  },
+  light: {
+    shell: '#EFECE4',
+    canvas: '#F7F5F0',
+    rawBlock: '#F0EDE6',
+    popover: '#FAF8F4',
+    hover: 'rgba(31, 30, 27, 0.045)',
+    activeItem: 'rgba(31, 30, 27, 0.065)',
+    inlineCode: 'rgba(31, 30, 27, 0.06)',
+    tableHeader: 'rgba(31, 30, 27, 0.03)',
+    borderSubtle: 'rgba(31, 30, 27, 0.09)',
+    borderStrong: 'rgba(31, 30, 27, 0.16)',
+    borderRaw: '#DFDCD3',
+    textPrimary: '#1F1E1B',
+    textSecondary: '#737068',
+    textTertiary: '#9E9A90',
+    accent: '#3E7A70',
+    accentSoft: 'rgba(62, 122, 112, 0.12)',
+    accentBorder: 'rgba(62, 122, 112, 0.35)',
+    statePaused: '#9E7838',
+    stateDanger: '#B84A43',
+    shadowPopover: '0 10px 28px rgba(31, 30, 27, 0.12), 0 1px 4px rgba(31, 30, 27, 0.06)',
+    shadowPalette: '0 20px 48px rgba(31, 30, 27, 0.16)',
+  },
+} as const;
+
+const { light, dark } = DRIFT_TOKENS;
+
+export const driftTheme = defineTheme({
+  name: 'drift-stone',
+  extends: stoneTheme,
+  tokens: {
+    '--color-accent': [light.accent, dark.accent],
+    '--color-accent-muted': [light.accentSoft, dark.accentSoft],
+    '--color-on-accent': [light.popover, dark.shell],
+    '--color-neutral': [light.activeItem, dark.activeItem],
+    '--color-background-body': [light.shell, dark.shell],
+    '--color-background-surface': [light.canvas, dark.canvas],
+    '--color-background-card': [light.rawBlock, dark.rawBlock],
+    '--color-background-popover': [light.popover, dark.popover],
+    '--color-background-muted': [light.rawBlock, dark.rawBlock],
+    '--color-overlay-hover': [light.hover, dark.hover],
+    '--color-overlay-pressed': [light.activeItem, dark.activeItem],
+    '--color-border': [light.borderSubtle, dark.borderSubtle],
+    '--color-border-emphasized': [light.borderStrong, dark.borderStrong],
+    '--color-border-control': [light.borderRaw, dark.borderRaw],
+    '--color-text-primary': [light.textPrimary, dark.textPrimary],
+    '--color-text-secondary': [light.textSecondary, dark.textSecondary],
+    '--color-text-disabled': [light.textTertiary, dark.textTertiary],
+    '--color-text-accent': [light.accent, dark.accent],
+    '--color-icon-primary': [light.textPrimary, dark.textPrimary],
+    '--color-icon-secondary': [light.textSecondary, dark.textSecondary],
+    '--color-icon-disabled': [light.textTertiary, dark.textTertiary],
+    '--color-icon-accent': [light.accent, dark.accent],
+    '--color-warning': [light.statePaused, dark.statePaused],
+    '--color-error': [light.stateDanger, dark.stateDanger],
+    '--focus-outline-width': '2px',
+    '--focus-outline-style': 'solid',
+    '--focus-outline-color': 'var(--color-accent)',
+    '--focus-outline-offset': '2px',
+    '--shadow-med': [light.shadowPopover, dark.shadowPopover],
+    '--shadow-high': [light.shadowPalette, dark.shadowPalette],
+    '--font-family-body': "'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif",
+    '--font-family-heading': "'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif",
+    '--font-family-code': "'JetBrains Mono', 'Geist Mono', 'Cascadia Code', monospace",
+  },
+  localTokens: {
+    '--surface-shell': [light.shell, dark.shell],
+    '--surface-canvas': [light.canvas, dark.canvas],
+    '--surface-raw-block': [light.rawBlock, dark.rawBlock],
+    '--surface-popover': [light.popover, dark.popover],
+    '--surface-hover': [light.hover, dark.hover],
+    '--surface-active-item': [light.activeItem, dark.activeItem],
+    '--surface-inline-code': [light.inlineCode, dark.inlineCode],
+    '--surface-table-header': [light.tableHeader, dark.tableHeader],
+    '--border-subtle': [light.borderSubtle, dark.borderSubtle],
+    '--border-strong': [light.borderStrong, dark.borderStrong],
+    '--border-active-raw': [light.borderRaw, dark.borderRaw],
+    '--text-primary': [light.textPrimary, dark.textPrimary],
+    '--text-secondary': [light.textSecondary, dark.textSecondary],
+    '--text-tertiary': [light.textTertiary, dark.textTertiary],
+    '--accent-sage': [light.accent, dark.accent],
+    '--accent-sage-soft': [light.accentSoft, dark.accentSoft],
+    '--accent-sage-border': [light.accentBorder, dark.accentBorder],
+    '--state-paused': [light.statePaused, dark.statePaused],
+    '--state-danger': [light.stateDanger, dark.stateDanger],
+    '--shadow-popover': [light.shadowPopover, dark.shadowPopover],
+    '--shadow-palette': [light.shadowPalette, dark.shadowPalette],
+  },
+});
+
+export function applyDocumentTheme(mode: ThemeMode): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  document.documentElement.setAttribute('data-theme', mode);
+  document.documentElement.style.colorScheme = mode;
+}
