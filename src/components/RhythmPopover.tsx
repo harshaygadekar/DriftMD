@@ -4,6 +4,7 @@ import { Popover } from '@astryxdesign/core/Popover';
 import { Slider } from '@astryxdesign/core/Slider';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
+import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 
 const DELAY_PRESETS: ReadonlyArray<{ label: string; value: number | 'manual' }> = [
@@ -20,18 +21,20 @@ interface RhythmPopoverProps {
 export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ children }) => {
   const rhythmPopoverOpen = useUiStore((s) => s.rhythmPopoverOpen);
   const setRhythmPopoverOpen = useUiStore((s) => s.setRhythmPopoverOpen);
-  const autoFormatEnabled = useUiStore((s) => s.autoFormatEnabled);
-  const setAutoFormatEnabled = useUiStore((s) => s.setAutoFormatEnabled);
-  const idleTimeoutSec = useUiStore((s) => s.idleTimeoutSec);
-  const isManualMode = useUiStore((s) => s.isManualMode);
-  const setIdleTimeoutSec = useUiStore((s) => s.setIdleTimeoutSec);
-  const setManualMode = useUiStore((s) => s.setManualMode);
-  const engineMode = useUiStore((s) => s.engineMode);
-  const setEngineMode = useUiStore((s) => s.setEngineMode);
-  const stripCodeComments = useUiStore((s) => s.stripCodeComments);
-  const setStripCodeComments = useUiStore((s) => s.setStripCodeComments);
-  const arrowsToTables = useUiStore((s) => s.arrowsToTables);
-  const setArrowsToTables = useUiStore((s) => s.setArrowsToTables);
+  const autoFormatEnabled = useEditorStore((s) => s.autoFormatEnabled);
+  const setAutoFormatEnabled = useEditorStore((s) => s.setAutoFormatEnabled);
+  const idleTimeoutMs = useEditorStore((s) => s.idleTimeoutMs);
+  const isManualMode = useEditorStore((s) => s.isManualMode);
+  const setIdleTimeoutSec = useEditorStore((s) => s.setIdleTimeoutSec);
+  const setManualMode = useEditorStore((s) => s.setManualMode);
+  const engineMode = useEditorStore((s) => s.engineMode);
+  const setEngineMode = useEditorStore((s) => s.setEngineMode);
+  const stripCodeComments = useEditorStore((s) => s.stripCodeComments);
+  const setStripCodeComments = useEditorStore((s) => s.setStripCodeComments);
+  const arrowsToTables = useEditorStore((s) => s.arrowsToTables);
+  const setArrowsToTables = useEditorStore((s) => s.setArrowsToTables);
+
+  const idleTimeoutSec = idleTimeoutMs / 1000;
 
   const readoutText = isManualMode
     ? 'Manual'

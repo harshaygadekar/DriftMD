@@ -530,6 +530,188 @@
     font-family: var(--font-mono);
     font-variant-ligatures: contextual;
   }
+
+  /* CodeMirror 6 Flow & Raw Editor Integration */
+  .drift-cm-host {
+    position: relative;
+    width: 100%;
+    min-height: 480px;
+  }
+
+  .drift-cm-host .cm-editor {
+    position: relative;
+    min-height: 480px;
+  }
+
+  /* Recessed active raw block inside Flow Mode */
+  .drift-cm-host--flow .drift-cm-active-line {
+    background: var(--surface-raw-block);
+    border-left: 1px solid var(--border-active-raw);
+    border-right: 1px solid var(--border-active-raw);
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 1.65;
+    font-variant-ligatures: contextual;
+  }
+
+  .drift-cm-host--flow .drift-cm-active-first {
+    border-top: 1px solid var(--border-active-raw);
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding-top: 14px !important;
+    margin-top: 12px;
+  }
+
+  .drift-cm-host--flow .drift-cm-active-last {
+    border-bottom: 1px solid var(--border-active-raw);
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+    padding-bottom: 14px !important;
+    margin-bottom: 12px;
+  }
+
+  .drift-cm-host--flow .cm-editor.cm-focused .drift-cm-active-line {
+    border-left-color: var(--accent-sage-border);
+    border-right-color: var(--accent-sage-border);
+  }
+
+  .drift-cm-host--flow .cm-editor.cm-focused .drift-cm-active-first {
+    border-top-color: var(--accent-sage-border);
+  }
+
+  .drift-cm-host--flow .cm-editor.cm-focused .drift-cm-active-last {
+    border-bottom-color: var(--accent-sage-border);
+  }
+
+  /* Left-gutter 2px sage settling hairline + top-right countdown overlay */
+  .drift-cm-settle-overlay {
+    position: absolute;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+    z-index: var(--z-hover-pill);
+  }
+
+  .drift-cm-settle-hairline {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent-sage);
+    transform-origin: top;
+    will-change: transform;
+  }
+
+  .drift-cm-settle-label {
+    position: absolute;
+    top: -19px;
+    right: 2px;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-tertiary);
+    transition: opacity 180ms var(--ease-calm);
+  }
+
+  /* Inline settled Markdown block widgets */
+  .drift-settled-block {
+    position: relative;
+    border-radius: 6px;
+    cursor: text;
+    margin: 4px 0;
+  }
+
+  .drift-settled-article > :first-child {
+    margin-top: 0;
+  }
+
+  .drift-settled-article > :last-child {
+    margin-bottom: 0;
+  }
+
+  .drift-edit-raw-pill {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-calm);
+    z-index: var(--z-hover-pill);
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-popover);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .drift-settled-block:hover .drift-edit-raw-pill,
+  .drift-edit-raw-pill:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .drift-edit-raw-pill:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .drift-code-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    cursor: pointer;
+    transition: color 120ms var(--ease-calm), background-color 120ms var(--ease-calm);
+  }
+
+  .drift-code-copy-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .drift-code-copy-btn[data-copied="true"] {
+    color: var(--accent-sage);
+  }
+
+  .drift-shiki-mount pre.shiki {
+    background: transparent !important;
+    margin: 0;
+    padding: 10px 16px 14px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    line-height: 1.62;
+    overflow-x: auto;
+    font-variant-ligatures: contextual;
+  }
+
+  .drift-blockquote {
+    margin: 12px 0;
+    padding: 2px 0 2px 14px;
+    border-left: 2px solid var(--accent-sage-border);
+    color: var(--text-secondary);
+  }
+
+  .drift-md-link {
+    color: var(--accent-sage);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }
 
 @keyframes drift-settle-scale {

@@ -15,6 +15,17 @@ export interface ConversionConfig {
   ollamaModel: string;            // default: "qwen2.5:3b"
 }
 
+export const DEFAULT_CONVERSION_CONFIG: ConversionConfig = {
+  idleTimeoutMs: 5000,
+  autoFormatEnabled: true,
+  pauseLocked: false,
+  engineMode: "local_instant",
+  stripCodeComments: true,
+  arrowsToTables: true,
+  ollamaUrl: "http://localhost:11434",
+  ollamaModel: "qwen2.5:3b",
+};
+
 export interface ConvertBlockRequest {
   blockId: string;
   rawText: string;

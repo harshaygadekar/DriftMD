@@ -8,12 +8,14 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Sparkles,
   SplitSquareHorizontal,
   Sun,
 } from 'lucide-react';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { Stack } from '@astryxdesign/core/Stack';
 import { WORKSPACE_FILES } from '../data/patternsPlaceholder';
+import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 
 interface PaletteItem {
@@ -32,8 +34,9 @@ export const CommandPalette: React.FC = () => {
   const setViewMode = useUiStore((s) => s.setViewMode);
   const themeMode = useUiStore((s) => s.themeMode);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
-  const pauseLocked = useUiStore((s) => s.pauseLocked);
-  const togglePauseLocked = useUiStore((s) => s.togglePauseLocked);
+  const pauseLocked = useEditorStore((s) => s.pauseLocked);
+  const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
+  const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
   const resetSplitRatio = useUiStore((s) => s.resetSplitRatio);
@@ -104,6 +107,14 @@ export const CommandPalette: React.FC = () => {
         run: togglePauseLocked,
       },
       {
+        id: 'action-force-convert',
+        group: 'Actions',
+        label: 'Format Active Block Now',
+        hint: 'Ctrl+Shift+Enter',
+        icon: <Sparkles size={14} strokeWidth={1.65} />,
+        run: triggerForceConvert,
+      },
+      {
         id: 'action-settings',
         group: 'Actions',
         label: 'Open Settings',
@@ -134,6 +145,7 @@ export const CommandPalette: React.FC = () => {
     themeMode,
     togglePauseLocked,
     toggleTheme,
+    triggerForceConvert,
   ]);
 
   const filtered = useMemo(() => {

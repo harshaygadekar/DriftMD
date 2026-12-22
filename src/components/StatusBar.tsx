@@ -1,23 +1,24 @@
 import React from 'react';
 import { Stack } from '@astryxdesign/core/Stack';
-import { WORKSPACE_FILES } from '../data/patternsPlaceholder';
+import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 import { RhythmPopover } from './RhythmPopover';
 
 export const StatusBar: React.FC = () => {
-  const activeFileId = useUiStore((s) => s.activeFileId);
-  const autoFormatEnabled = useUiStore((s) => s.autoFormatEnabled);
-  const pauseLocked = useUiStore((s) => s.pauseLocked);
-  const idleTimeoutSec = useUiStore((s) => s.idleTimeoutSec);
-  const isManualMode = useUiStore((s) => s.isManualMode);
   const rhythmPopoverOpen = useUiStore((s) => s.rhythmPopoverOpen);
-  const engineMode = useUiStore((s) => s.engineMode);
-  const undoChipVisible = useUiStore((s) => s.undoChipVisible);
-  const triggerFormatUndo = useUiStore((s) => s.triggerFormatUndo);
 
-  const activeFile =
-    WORKSPACE_FILES.find((f) => f.id === activeFileId) ?? WORKSPACE_FILES[0];
+  const autoFormatEnabled = useEditorStore((s) => s.autoFormatEnabled);
+  const pauseLocked = useEditorStore((s) => s.pauseLocked);
+  const idleTimeoutMs = useEditorStore((s) => s.idleTimeoutMs);
+  const isManualMode = useEditorStore((s) => s.isManualMode);
+  const engineMode = useEditorStore((s) => s.engineMode);
+  const detectedLanguage = useEditorStore((s) => s.detectedLanguage);
+  const wordCount = useEditorStore((s) => s.wordCount);
+  const undoBanner = useEditorStore((s) => s.undoBanner);
+  const setUndoBannerHovered = useEditorStore((s) => s.setUndoBannerHovered);
+  const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
 
+  const idleTimeoutSec = idleTimeoutMs / 1000;
   const delayLabel = Number.isInteger(idleTimeoutSec)
     ? `${idleTimeoutSec}s`
     : `${idleTimeoutSec.toFixed(1)}s`;
@@ -36,6 +37,10 @@ export const StatusBar: React.FC = () => {
 
   const engineLabel =
     engineMode === 'local_instant' ? 'Local Instant' : 'Ollama';
+
+  const langBadge = detectedLanguage
+    ? `${detectedLanguage.toUpperCase()} Detected`
+    : 'Markdown';
 
   return (
     <footer
@@ -107,15 +112,17 @@ export const StatusBar: React.FC = () => {
         <span aria-hidden="true" style={{ color: 'var(--text-tertiary)' }}>
           ·
         </span>
-        <span>JS Detected</span>
+        <span>{langBadge}</span>
       </Stack>
 
       {/* Right cluster */}
       <Stack direction="horizontal" vAlign="center" gap={3}>
-        {undoChipVisible ? (
+        {undoBanner.visible ? (
           <button
             type="button"
-            onClick={triggerFormatUndo}
+            onClick={() => triggerUndoFormat()}
+            onMouseEnter={() => setUndoBannerHovered(true)}
+            onMouseLeave={() => setUndoBannerHovered(false)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -123,7 +130,7 @@ export const StatusBar: React.FC = () => {
               height: 20,
               padding: '0 8px',
               borderRadius: 4,
-              border: 'none',
+              border: '1px solid var(--border-subtle)',
               background: 'var(--surface-active-item)',
               color: 'var(--text-primary)',
               fontFamily: 'var(--font-sans)',
@@ -131,7 +138,7 @@ export const StatusBar: React.FC = () => {
               cursor: 'pointer',
             }}
           >
-            <span>Formatted previous block</span>
+            <span>{undoBanner.message}</span>
             <span aria-hidden="true" style={{ color: 'var(--text-tertiary)' }}>
               ·
             </span>
@@ -142,7 +149,7 @@ export const StatusBar: React.FC = () => {
         ) : null}
 
         <span className="drift-tabular" style={{ color: 'var(--text-secondary)' }}>
-          {activeFile.wordCount} words
+          {wordCount} {wordCount === 1 ? 'word' : 'words'}
         </span>
       </Stack>
     </footer>

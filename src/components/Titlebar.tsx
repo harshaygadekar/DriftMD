@@ -17,6 +17,7 @@ import {
 import { Stack } from '@astryxdesign/core/Stack';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { WORKSPACE_FILES, WORKSPACE_NAME } from '../data/patternsPlaceholder';
+import { useEditorStore } from '../store/editorStore';
 import { useUiStore, type ViewMode } from '../store/uiStore';
 import {
   closeWindow,
@@ -39,8 +40,8 @@ export const Titlebar: React.FC = () => {
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const activeFileId = useUiStore((s) => s.activeFileId);
-  const pauseLocked = useUiStore((s) => s.pauseLocked);
-  const togglePauseLocked = useUiStore((s) => s.togglePauseLocked);
+  const pauseLocked = useEditorStore((s) => s.pauseLocked);
+  const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const isMaximized = useUiStore((s) => s.isWindowMaximized);

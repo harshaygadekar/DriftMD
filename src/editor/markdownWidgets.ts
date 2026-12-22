@@ -1,0 +1,338 @@
+import { WidgetType } from '@codemirror/view';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import type { ThemeMode } from '../theme/driftTheme';
+import {
+  getCachedHighlightedHtml,
+  highlightCodeToHtml,
+} from './shikiHighlighter';
+
+interface MdastNode {
+  type: string;
+  value?: string;
+  depth?: number;
+  lang?: string | null;
+  url?: string;
+  ordered?: boolean;
+  start?: number | null;
+  children?: MdastNode[];
+}
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+const COPY_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+const CHECK_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+
+function renderInlineChildren(parent: HTMLElement, children: MdastNode[] = []): void {
+  for (const child of children) {
+    switch (child.type) {
+      case 'text':
+        parent.appendChild(document.createTextNode(child.value ?? ''));
+        break;
+      case 'inlineCode': {
+        const code = document.createElement('code');
+        code.className = 'drift-inline-code';
+        code.textContent = child.value ?? '';
+        parent.appendChild(code);
+        break;
+      }
+      case 'strong': {
+        const strong = document.createElement('strong');
+        renderInlineChildren(strong, child.children);
+        parent.appendChild(strong);
+        break;
+      }
+      case 'emphasis': {
+        const em = document.createElement('em');
+        renderInlineChildren(em, child.children);
+        parent.appendChild(em);
+        break;
+      }
+      case 'delete': {
+        const del = document.createElement('del');
+        renderInlineChildren(del, child.children);
+        parent.appendChild(del);
+        break;
+      }
+      case 'link': {
+        const a = document.createElement('a');
+        a.href = child.url ?? '#';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'drift-md-link';
+        renderInlineChildren(a, child.children);
+        parent.appendChild(a);
+        break;
+      }
+      case 'break':
+        parent.appendChild(document.createElement('br'));
+        break;
+      default:
+        if (child.value) {
+          parent.appendChild(document.createTextNode(child.value));
+        } else if (child.children) {
+          renderInlineChildren(parent, child.children);
+        }
+        break;
+    }
+  }
+}
+
+function createCodeCard(
+  codeText: string,
+  lang: string | null | undefined,
+  themeMode: ThemeMode,
+): HTMLElement {
+  const card = document.createElement('section');
+  card.className = 'drift-code-card';
+  card.setAttribute('aria-label', `${lang || 'code'} code block`);
+
+  const header = document.createElement('div');
+  header.className = 'drift-code-card-header';
+
+  const langSpan = document.createElement('span');
+  langSpan.textContent = (lang ?? 'text').toLowerCase();
+  header.appendChild(langSpan);
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'drift-code-copy-btn';
+  copyBtn.setAttribute('aria-label', 'Copy code');
+  copyBtn.innerHTML = COPY_ICON_SVG;
+
+  let resetTimer: number | null = null;
+  copyBtn.addEventListener('mousedown', (e) => {
+    e.stopPropagation();
+  });
+  copyBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(codeText).catch(() => {});
+    }
+    copyBtn.setAttribute('data-copied', 'true');
+    copyBtn.setAttribute('aria-label', 'Copied code');
+    copyBtn.innerHTML = `${CHECK_ICON_SVG}<span>Copied</span>`;
+    if (resetTimer !== null) window.clearTimeout(resetTimer);
+    resetTimer = window.setTimeout(() => {
+      copyBtn.removeAttribute('data-copied');
+      copyBtn.setAttribute('aria-label', 'Copy code');
+      copyBtn.innerHTML = COPY_ICON_SVG;
+      resetTimer = null;
+    }, 1500);
+  });
+
+  header.appendChild(copyBtn);
+  card.appendChild(header);
+
+  const codeMount = document.createElement('div');
+  codeMount.className = 'drift-shiki-mount';
+
+  const cachedHtml = getCachedHighlightedHtml(codeText, lang ?? undefined, themeMode);
+  if (cachedHtml) {
+    codeMount.innerHTML = cachedHtml;
+  } else {
+    const pre = document.createElement('pre');
+    const codeEl = document.createElement('code');
+    codeEl.textContent = codeText;
+    pre.appendChild(codeEl);
+    codeMount.appendChild(pre);
+
+    void highlightCodeToHtml(codeText, lang ?? undefined, themeMode).then((html) => {
+      if (html && codeMount.isConnected) {
+        codeMount.innerHTML = html;
+      }
+    });
+  }
+
+  card.appendChild(codeMount);
+  return card;
+}
+
+function createTableElement(node: MdastNode): HTMLElement {
+  const wrap = document.createElement('section');
+  wrap.className = 'drift-table-wrap';
+
+  const table = document.createElement('table');
+  const rows = node.children ?? [];
+  if (rows.length > 0) {
+    const thead = document.createElement('thead');
+    const headerTr = document.createElement('tr');
+    for (const cell of rows[0].children ?? []) {
+      const th = document.createElement('th');
+      renderInlineChildren(th, cell.children);
+      headerTr.appendChild(th);
+    }
+    thead.appendChild(headerTr);
+    table.appendChild(thead);
+  }
+
+  if (rows.length > 1) {
+    const tbody = document.createElement('tbody');
+    for (let r = 1; r < rows.length; r++) {
+      const tr = document.createElement('tr');
+      for (const cell of rows[r].children ?? []) {
+        const td = document.createElement('td');
+        renderInlineChildren(td, cell.children);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+  }
+
+  wrap.appendChild(table);
+  return wrap;
+}
+
+function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | null {
+  switch (node.type) {
+    case 'heading': {
+      const depth = Math.min(6, Math.max(1, node.depth ?? 2));
+      const el = document.createElement(`h${depth}`);
+      renderInlineChildren(el, node.children);
+      return el;
+    }
+    case 'paragraph': {
+      const p = document.createElement('p');
+      renderInlineChildren(p, node.children);
+      return p;
+    }
+    case 'code':
+      return createCodeCard(node.value ?? '', node.lang, themeMode);
+    case 'table':
+      return createTableElement(node);
+    case 'list': {
+      const list = document.createElement(node.ordered ? 'ol' : 'ul');
+      if (node.ordered && node.start && node.start !== 1) {
+        list.setAttribute('start', String(node.start));
+      }
+      for (const item of node.children ?? []) {
+        const li = document.createElement('li');
+        for (const child of item.children ?? []) {
+          if (child.type === 'paragraph') {
+            renderInlineChildren(li, child.children);
+          } else {
+            const sub = renderBlockNode(child, themeMode);
+            if (sub) li.appendChild(sub);
+          }
+        }
+        list.appendChild(li);
+      }
+      return list;
+    }
+    case 'blockquote': {
+      const bq = document.createElement('blockquote');
+      bq.className = 'drift-blockquote';
+      for (const child of node.children ?? []) {
+        const rendered = renderBlockNode(child, themeMode);
+        if (rendered) bq.appendChild(rendered);
+      }
+      return bq;
+    }
+    case 'thematicBreak':
+      return document.createElement('hr');
+    default:
+      return null;
+  }
+}
+
+/**
+ * Renders Markdown text into a clean editorial DOM tree bound to DriftMD's CSS tokens
+ * and Shiki syntax highlighting. Shared by inline Flow widgets and Split live preview.
+ */
+export function renderMarkdownToDom(
+  markdown: string,
+  themeMode: ThemeMode,
+): HTMLElement {
+  const article = document.createElement('article');
+  article.className = 'drift-prose drift-settled-article';
+
+  const tree = markdownParser.parse(markdown) as unknown as MdastNode;
+  for (const child of tree.children ?? []) {
+    const el = renderBlockNode(child, themeMode);
+    if (el) article.appendChild(el);
+  }
+
+  return article;
+}
+
+export interface SettledBlockWidgetOptions {
+  markdown: string;
+  blockFrom: number;
+  themeMode: ThemeMode;
+  justSettled: boolean;
+  onUnfold: (pos: number) => void;
+}
+
+export class SettledBlockWidget extends WidgetType {
+  private readonly markdown: string;
+  private readonly blockFrom: number;
+  private readonly themeMode: ThemeMode;
+  private readonly justSettled: boolean;
+  private readonly onUnfold: (pos: number) => void;
+
+  constructor(opts: SettledBlockWidgetOptions) {
+    super();
+    this.markdown = opts.markdown;
+    this.blockFrom = opts.blockFrom;
+    this.themeMode = opts.themeMode;
+    this.justSettled = opts.justSettled;
+    this.onUnfold = opts.onUnfold;
+  }
+
+  override eq(other: WidgetType): boolean {
+    if (!(other instanceof SettledBlockWidget)) return false;
+    return (
+      other.markdown === this.markdown &&
+      other.themeMode === this.themeMode &&
+      other.blockFrom === this.blockFrom &&
+      other.justSettled === this.justSettled
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const wrapper = document.createElement('section');
+    wrapper.className = this.justSettled
+      ? 'drift-settled-block drift-settle-wash'
+      : 'drift-settled-block';
+    wrapper.setAttribute('data-settled-block', 'true');
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'drift-edit-raw-pill';
+    editBtn.textContent = 'Edit Raw';
+    editBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onUnfold(this.blockFrom);
+    });
+    wrapper.appendChild(editBtn);
+
+    const content = renderMarkdownToDom(this.markdown, this.themeMode);
+    wrapper.appendChild(content);
+
+    wrapper.addEventListener('mousedown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.drift-code-copy-btn, a')) {
+        return;
+      }
+      e.preventDefault();
+      this.onUnfold(this.blockFrom);
+    });
+
+    return wrapper;
+  }
+
+  override ignoreEvent(event: Event): boolean {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.drift-code-copy-btn, .drift-edit-raw-pill, a')) {
+      return true;
+    }
+    return false;
+  }
+}

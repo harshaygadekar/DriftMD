@@ -8,6 +8,7 @@ import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
 import { Titlebar } from './components/Titlebar';
 import { WindowResizeHandles } from './components/WindowResizeHandles';
+import { useEditorStore } from './store/editorStore';
 import { SPLIT_AUTO_COLLAPSE_WIDTH, useUiStore } from './store/uiStore';
 import { applyDocumentTheme, driftTheme } from './theme/driftTheme';
 
@@ -32,13 +33,21 @@ export const App: React.FC = () => {
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
-  const togglePauseLocked = useUiStore((s) => s.togglePauseLocked);
-  const undoChipVisible = useUiStore((s) => s.undoChipVisible);
-  const triggerFormatUndo = useUiStore((s) => s.triggerFormatUndo);
+
+  const hydrateConfig = useEditorStore((s) => s.hydrateConfig);
+  const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
+  const undoBannerVisible = useEditorStore((s) => s.undoBanner.visible);
+  const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
+  const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
 
   const prevWidthRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerWidth : 1440,
   );
+
+  // Hydrate persisted ConversionConfig from Rust `load_config` on startup.
+  useEffect(() => {
+    void hydrateConfig();
+  }, [hydrateConfig]);
 
   useEffect(() => {
     applyDocumentTheme(themeMode);
@@ -88,6 +97,12 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        triggerForceConvert();
+        return;
+      }
+
       if (e.key === '1' && !e.shiftKey) {
         e.preventDefault();
         setViewMode('flow', window.innerWidth);
@@ -106,9 +121,9 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (key === 'z' && !e.shiftKey && undoChipVisible && !isEditableTarget(e.target)) {
+      if (key === 'z' && !e.shiftKey && undoBannerVisible && !isEditableTarget(e.target)) {
         e.preventDefault();
-        triggerFormatUndo();
+        triggerUndoFormat();
       }
     };
 
@@ -121,8 +136,9 @@ export const App: React.FC = () => {
     setSettingsOpen,
     setViewMode,
     togglePauseLocked,
-    triggerFormatUndo,
-    undoChipVisible,
+    triggerForceConvert,
+    triggerUndoFormat,
+    undoBannerVisible,
   ]);
 
   return (

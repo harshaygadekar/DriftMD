@@ -11,6 +11,7 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { useEditorStore } from '../store/editorStore';
 import {
   DEFAULT_SIDEBAR_WIDTH,
   DEFAULT_SPLIT_RATIO,
@@ -29,6 +30,7 @@ const SHORTCUTS: ReadonlyArray<{ label: string; keys: string }> = [
   { label: 'Command Palette', keys: 'Ctrl+K' },
   { label: 'Flow / Split / Raw', keys: 'Ctrl+1 / 2 / 3' },
   { label: 'Pause Lock', keys: 'Ctrl+Shift+P' },
+  { label: 'Force Convert Block', keys: 'Ctrl+Shift+Enter' },
   { label: 'Undo Last Format', keys: 'Ctrl+Z' },
   { label: 'Open Settings', keys: 'Ctrl+,' },
 ];
@@ -42,24 +44,27 @@ export const SettingsDrawer: React.FC = () => {
   const splitRatio = useUiStore((s) => s.splitRatio);
   const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
   const resetSplitRatio = useUiStore((s) => s.resetSplitRatio);
-  const autoFormatEnabled = useUiStore((s) => s.autoFormatEnabled);
-  const setAutoFormatEnabled = useUiStore((s) => s.setAutoFormatEnabled);
-  const pauseLocked = useUiStore((s) => s.pauseLocked);
-  const setPauseLocked = useUiStore((s) => s.setPauseLocked);
-  const idleTimeoutSec = useUiStore((s) => s.idleTimeoutSec);
-  const isManualMode = useUiStore((s) => s.isManualMode);
-  const setIdleTimeoutSec = useUiStore((s) => s.setIdleTimeoutSec);
-  const setManualMode = useUiStore((s) => s.setManualMode);
-  const engineMode = useUiStore((s) => s.engineMode);
-  const setEngineMode = useUiStore((s) => s.setEngineMode);
-  const ollamaUrl = useUiStore((s) => s.ollamaUrl);
-  const setOllamaUrl = useUiStore((s) => s.setOllamaUrl);
-  const ollamaModel = useUiStore((s) => s.ollamaModel);
-  const setOllamaModel = useUiStore((s) => s.setOllamaModel);
-  const stripCodeComments = useUiStore((s) => s.stripCodeComments);
-  const setStripCodeComments = useUiStore((s) => s.setStripCodeComments);
-  const arrowsToTables = useUiStore((s) => s.arrowsToTables);
-  const setArrowsToTables = useUiStore((s) => s.setArrowsToTables);
+
+  const autoFormatEnabled = useEditorStore((s) => s.autoFormatEnabled);
+  const setAutoFormatEnabled = useEditorStore((s) => s.setAutoFormatEnabled);
+  const pauseLocked = useEditorStore((s) => s.pauseLocked);
+  const setPauseLocked = useEditorStore((s) => s.setPauseLocked);
+  const idleTimeoutMs = useEditorStore((s) => s.idleTimeoutMs);
+  const isManualMode = useEditorStore((s) => s.isManualMode);
+  const setIdleTimeoutSec = useEditorStore((s) => s.setIdleTimeoutSec);
+  const setManualMode = useEditorStore((s) => s.setManualMode);
+  const engineMode = useEditorStore((s) => s.engineMode);
+  const setEngineMode = useEditorStore((s) => s.setEngineMode);
+  const ollamaUrl = useEditorStore((s) => s.ollamaUrl);
+  const setOllamaUrl = useEditorStore((s) => s.setOllamaUrl);
+  const ollamaModel = useEditorStore((s) => s.ollamaModel);
+  const setOllamaModel = useEditorStore((s) => s.setOllamaModel);
+  const stripCodeComments = useEditorStore((s) => s.stripCodeComments);
+  const setStripCodeComments = useEditorStore((s) => s.setStripCodeComments);
+  const arrowsToTables = useEditorStore((s) => s.arrowsToTables);
+  const setArrowsToTables = useEditorStore((s) => s.setArrowsToTables);
+
+  const idleTimeoutSec = idleTimeoutMs / 1000;
 
   const readoutText = isManualMode
     ? 'Manual'
