@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Code2,
   FileText,
+  FolderOpen,
   Layers,
   Lock,
   Moon,
@@ -11,12 +12,13 @@ import {
   Sparkles,
   SplitSquareHorizontal,
   Sun,
+  Wand2,
 } from 'lucide-react';
 import { Dialog } from '@astryxdesign/core/Dialog';
 import { Stack } from '@astryxdesign/core/Stack';
-import { WORKSPACE_FILES } from '../data/patternsPlaceholder';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 
 interface PaletteItem {
   id: string;
@@ -27,32 +29,48 @@ interface PaletteItem {
   run: () => void;
 }
 
+function fuzzyMatch(text: string, query: string): boolean {
+  const hay = text.toLowerCase();
+  const needle = query.toLowerCase();
+  if (hay.includes(needle)) return true;
+  let qi = 0;
+  for (let i = 0; i < hay.length && qi < needle.length; i++) {
+    if (hay[i] === needle[qi]) qi++;
+  }
+  return qi === needle.length;
+}
+
 export const CommandPalette: React.FC = () => {
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const setActiveFileId = useUiStore((s) => s.setActiveFileId);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const themeMode = useUiStore((s) => s.themeMode);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
-  const pauseLocked = useEditorStore((s) => s.pauseLocked);
-  const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
-  const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
   const resetSplitRatio = useUiStore((s) => s.resetSplitRatio);
+
+  const pauseLocked = useEditorStore((s) => s.pauseLocked);
+  const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
+  const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
+  const triggerFormatDocument = useEditorStore((s) => s.triggerFormatDocument);
+
+  const files = useWorkspaceStore((s) => s.files);
+  const selectFile = useWorkspaceStore((s) => s.selectFile);
+  const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const items = useMemo<PaletteItem[]>(() => {
-    const fileItems: PaletteItem[] = WORKSPACE_FILES.map((file) => ({
+    const fileItems: PaletteItem[] = files.map((file) => ({
       id: `file-${file.id}`,
       group: 'Files',
       label: file.name,
       hint: file.linkedSource ? `Linked · ${file.linkedSource}` : undefined,
       icon: <FileText size={14} strokeWidth={1.65} />,
-      run: () => setActiveFileId(file.id),
+      run: () => void selectFile(file.id),
     }));
 
     const modeItems: PaletteItem[] = [
@@ -84,6 +102,29 @@ export const CommandPalette: React.FC = () => {
 
     const actionItems: PaletteItem[] = [
       {
+        id: 'action-open-folder',
+        group: 'Actions',
+        label: 'Open Workspace Folder…',
+        hint: 'Ctrl+O',
+        icon: <FolderOpen size={14} strokeWidth={1.65} />,
+        run: () => void openFolderDialog(),
+      },
+      {
+        id: 'action-format-doc',
+        group: 'Actions',
+        label: 'Format Entire Document',
+        icon: <Wand2 size={14} strokeWidth={1.65} />,
+        run: () => void triggerFormatDocument(),
+      },
+      {
+        id: 'action-force-convert',
+        group: 'Actions',
+        label: 'Format Active Block Now',
+        hint: 'Ctrl+Shift+Enter',
+        icon: <Sparkles size={14} strokeWidth={1.65} />,
+        run: triggerForceConvert,
+      },
+      {
         id: 'action-theme',
         group: 'Actions',
         label:
@@ -107,14 +148,6 @@ export const CommandPalette: React.FC = () => {
         run: togglePauseLocked,
       },
       {
-        id: 'action-force-convert',
-        group: 'Actions',
-        label: 'Format Active Block Now',
-        hint: 'Ctrl+Shift+Enter',
-        icon: <Sparkles size={14} strokeWidth={1.65} />,
-        run: triggerForceConvert,
-      },
-      {
         id: 'action-settings',
         group: 'Actions',
         label: 'Open Settings',
@@ -136,26 +169,29 @@ export const CommandPalette: React.FC = () => {
 
     return [...fileItems, ...modeItems, ...actionItems];
   }, [
+    files,
+    openFolderDialog,
     pauseLocked,
     resetSidebarWidth,
     resetSplitRatio,
-    setActiveFileId,
+    selectFile,
     setSettingsOpen,
     setViewMode,
     themeMode,
     togglePauseLocked,
     toggleTheme,
     triggerForceConvert,
+    triggerFormatDocument,
   ]);
 
   const filtered = useMemo(() => {
-    const trimmed = query.trim().toLowerCase();
+    const trimmed = query.trim();
     if (!trimmed) return items;
     return items.filter(
       (item) =>
-        item.label.toLowerCase().includes(trimmed) ||
-        item.group.toLowerCase().includes(trimmed) ||
-        (item.hint?.toLowerCase().includes(trimmed) ?? false),
+        fuzzyMatch(item.label, trimmed) ||
+        fuzzyMatch(item.group, trimmed) ||
+        (item.hint ? fuzzyMatch(item.hint, trimmed) : false),
     );
   }, [items, query]);
 

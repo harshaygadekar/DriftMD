@@ -1,0 +1,492 @@
+import { create } from 'zustand';
+import {
+  RAW_JS_SOURCE_LINES,
+  RAW_MARKDOWN_CONTENT,
+  WORKSPACE_FILES as DEMO_FILES,
+  WORKSPACE_NAME as DEMO_WORKSPACE_NAME,
+} from '../data/patternsPlaceholder';
+import type {
+  SourceFileEntry,
+  SourceFileUpdatedEvent,
+  WorkspaceFile,
+} from '../types/ipc';
+import {
+  invokeCreateNote,
+  invokeOpenWorkspaceFolder,
+  invokeReadFile,
+  invokeRenameOrDeleteNote,
+  invokeStopWatching,
+  invokeWatchSourceFile,
+  invokeWriteFile,
+  isTauriRuntime,
+  pickWorkspaceFolder,
+} from '../utils/tauriIpc';
+import { countWords, useEditorStore } from './editorStore';
+
+const AUTO_SAVE_DEBOUNCE_MS = 500;
+
+export type SaveStatus = 'saved' | 'saving' | 'unsaved';
+
+const INITIAL_DEMO_FILES: WorkspaceFile[] = DEMO_FILES.map((f) => ({
+  id: f.id,
+  name: f.name,
+  path: `${DEMO_WORKSPACE_NAME}/${f.name}`,
+  linkedSource: f.linkedSource,
+  linkedSourcePath: f.linkedSource
+    ? `${DEMO_WORKSPACE_NAME}/${f.linkedSource}`
+    : undefined,
+  wordCount: f.wordCount,
+}));
+
+const INITIAL_DEMO_CONTENTS: Record<string, string> = {
+  patterns: RAW_MARKDOWN_CONTENT,
+  'object-iteration':
+    '# Object Iteration Patterns\n\n## Layer 1: Traversing Keys & Entries\n\nUse `Object.entries(obj)` to iterate key-value pairs cleanly.\n',
+  'class-static-inheritance':
+    '# Class Static & Inheritance\n\nStatic methods belong to the constructor, not instances.\n',
+  'array-object':
+    '# Array & Object Transforms\n\nCombine `.filter()`, `.map()`, and `.reduce()` for composable pipelines.\n',
+};
+
+function inferLangHintFromName(name?: string): string {
+  if (!name) return 'js';
+  const ext = name.split('.').pop()?.toLowerCase();
+  if (ext === 'ts' || ext === 'tsx') return 'ts';
+  if (ext === 'py') return 'py';
+  if (ext === 'sql') return 'sql';
+  if (ext === 'sh' || ext === 'bash') return 'bash';
+  return 'js';
+}
+
+export interface WorkspaceState {
+  isDemoWorkspace: boolean;
+  rootPath: string | null;
+  folderName: string;
+  files: WorkspaceFile[];
+  sourceFiles: SourceFileEntry[];
+  activeFileId: string;
+  saveStatus: SaveStatus;
+  watchedSourceName: string | null;
+  watchedSourcePath: string | null;
+  watchedSourceContent: string;
+  lastWatchSyncAt: number | null;
+  errorMessage: string | null;
+
+  getActiveFile: () => WorkspaceFile | null;
+  openFolderDialog: () => Promise<void>;
+  openFolderPath: (path: string) => Promise<void>;
+  selectFile: (fileId: string) => Promise<void>;
+  createNewNote: (name: string) => Promise<void>;
+  renameNote: (fileId: string, newName: string) => Promise<void>;
+  deleteNote: (fileId: string) => Promise<void>;
+  linkSourceFile: (sourcePath: string | null) => Promise<void>;
+  scheduleAutoSave: (content: string) => void;
+  applySourceFileUpdate: (payload: SourceFileUpdatedEvent) => void;
+  clearError: () => void;
+}
+
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const demoBuffers: Record<string, string> = { ...INITIAL_DEMO_CONTENTS };
+
+function cancelPendingAutoSave(): void {
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+}
+
+export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+  isDemoWorkspace: true,
+  rootPath: null,
+  folderName: DEMO_WORKSPACE_NAME,
+  files: INITIAL_DEMO_FILES,
+  sourceFiles: [
+    {
+      name: 'patterns.js',
+      path: `${DEMO_WORKSPACE_NAME}/patterns.js`,
+      extension: 'js',
+    },
+  ],
+  activeFileId: INITIAL_DEMO_FILES[0].id,
+  saveStatus: 'saved',
+  watchedSourceName: 'patterns.js',
+  watchedSourcePath: `${DEMO_WORKSPACE_NAME}/patterns.js`,
+  watchedSourceContent: RAW_JS_SOURCE_LINES.join('\n'),
+  lastWatchSyncAt: null,
+  errorMessage: null,
+
+  getActiveFile: () => {
+    const s = get();
+    return s.files.find((f) => f.id === s.activeFileId) ?? s.files[0] ?? null;
+  },
+
+  openFolderDialog: async () => {
+    try {
+      const selected = await pickWorkspaceFolder();
+      if (!selected) return;
+      await get().openFolderPath(selected);
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : 'Failed to open folder dialog',
+      });
+    }
+  },
+
+  openFolderPath: async (path: string) => {
+    cancelPendingAutoSave();
+    await invokeStopWatching();
+
+    try {
+      const tree = await invokeOpenWorkspaceFolder(path);
+      const firstFile = tree.files[0] ?? null;
+
+      set({
+        isDemoWorkspace: false,
+        rootPath: tree.rootPath,
+        folderName: tree.folderName,
+        files: tree.files,
+        sourceFiles: tree.sourceFiles,
+        activeFileId: firstFile?.id ?? '',
+        saveStatus: 'saved',
+        watchedSourceName: null,
+        watchedSourcePath: null,
+        watchedSourceContent: '',
+        lastWatchSyncAt: null,
+        errorMessage: null,
+      });
+
+      if (firstFile) {
+        await get().selectFile(firstFile.id);
+      } else {
+        useEditorStore.getState().setDocumentText('');
+      }
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : 'Failed to open workspace folder',
+      });
+    }
+  },
+
+  selectFile: async (fileId: string) => {
+    const state = get();
+    const target = state.files.find((f) => f.id === fileId);
+    if (!target) return;
+
+    cancelPendingAutoSave();
+
+    if (state.isDemoWorkspace) {
+      const prevId = state.activeFileId;
+      if (prevId) {
+        demoBuffers[prevId] = useEditorStore.getState().documentText;
+      }
+      const nextContent = demoBuffers[target.id] ?? `# ${target.name}\n\n`;
+      set({
+        activeFileId: target.id,
+        saveStatus: 'saved',
+        watchedSourceName: target.linkedSource ?? null,
+        watchedSourcePath: target.linkedSourcePath ?? null,
+        watchedSourceContent: target.linkedSource
+          ? RAW_JS_SOURCE_LINES.join('\n')
+          : '',
+      });
+      useEditorStore.getState().setDocumentText(nextContent);
+      useEditorStore
+        .getState()
+        .setLanguageHint(inferLangHintFromName(target.linkedSource));
+      return;
+    }
+
+    try {
+      const payload = await invokeReadFile(target.path);
+      set({
+        activeFileId: target.id,
+        saveStatus: 'saved',
+        errorMessage: null,
+      });
+      useEditorStore.getState().setDocumentText(payload.content);
+      useEditorStore
+        .getState()
+        .setLanguageHint(inferLangHintFromName(target.linkedSource));
+
+      // Auto-start companion watcher if a matched source file exists (e.g. patterns.js <-> patterns.md).
+      if (target.linkedSourcePath) {
+        await get().linkSourceFile(target.linkedSourcePath);
+      } else {
+        await invokeStopWatching();
+        set({
+          watchedSourceName: null,
+          watchedSourcePath: null,
+          watchedSourceContent: '',
+        });
+      }
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : `Failed to read ${target.name}`,
+      });
+    }
+  },
+
+  createNewNote: async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const state = get();
+
+    if (state.isDemoWorkspace || !state.rootPath) {
+      const filename = trimmed.toLowerCase().endsWith('.md')
+        ? trimmed
+        : `${trimmed}.md`;
+      const id = `demo-${Date.now()}`;
+      const stem = filename.replace(/\.md$/i, '');
+      const initial = `# ${stem}\n\n`;
+      const newFile: WorkspaceFile = {
+        id,
+        name: filename,
+        path: `${state.folderName}/${filename}`,
+        wordCount: countWords(initial),
+      };
+      demoBuffers[id] = initial;
+      set((s) => ({
+        files: [...s.files, newFile],
+        activeFileId: id,
+        watchedSourceName: null,
+        watchedSourcePath: null,
+        watchedSourceContent: '',
+      }));
+      useEditorStore.getState().setDocumentText(initial);
+      return;
+    }
+
+    try {
+      const created = await invokeCreateNote(state.rootPath, trimmed);
+      set((s) => ({
+        files: [...s.files, created].sort((a, b) =>
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+        ),
+        errorMessage: null,
+      }));
+      await get().selectFile(created.id);
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : 'Failed to create note',
+      });
+    }
+  },
+
+  renameNote: async (fileId: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const state = get();
+    const target = state.files.find((f) => f.id === fileId);
+    if (!target) return;
+
+    if (state.isDemoWorkspace) {
+      const filename = trimmed.toLowerCase().endsWith('.md')
+        ? trimmed
+        : `${trimmed}.md`;
+      set((s) => ({
+        files: s.files.map((f) =>
+          f.id === fileId
+            ? { ...f, name: filename, path: `${s.folderName}/${filename}` }
+            : f,
+        ),
+      }));
+      return;
+    }
+
+    try {
+      const updated = await invokeRenameOrDeleteNote(
+        target.path,
+        'rename',
+        trimmed,
+      );
+      if (!updated) return;
+      set((s) => ({
+        files: s.files
+          .map((f) =>
+            f.id === fileId
+              ? {
+                  ...updated,
+                  linkedSource: f.linkedSource,
+                  linkedSourcePath: f.linkedSourcePath,
+                }
+              : f,
+          )
+          .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+        activeFileId: s.activeFileId === fileId ? updated.id : s.activeFileId,
+        errorMessage: null,
+      }));
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : 'Failed to rename note',
+      });
+    }
+  },
+
+  deleteNote: async (fileId: string) => {
+    const state = get();
+    const target = state.files.find((f) => f.id === fileId);
+    if (!target) return;
+
+    if (!state.isDemoWorkspace) {
+      try {
+        await invokeRenameOrDeleteNote(target.path, 'delete');
+      } catch (err) {
+        set({
+          errorMessage:
+            err instanceof Error ? err.message : 'Failed to delete note',
+        });
+        return;
+      }
+    }
+
+    const remaining = state.files.filter((f) => f.id !== fileId);
+    const wasActive = state.activeFileId === fileId;
+    set({
+      files: remaining,
+      activeFileId: wasActive ? (remaining[0]?.id ?? '') : state.activeFileId,
+      errorMessage: null,
+    });
+
+    if (wasActive) {
+      if (remaining[0]) {
+        await get().selectFile(remaining[0].id);
+      } else {
+        await invokeStopWatching();
+        useEditorStore.getState().setDocumentText('');
+      }
+    }
+  },
+
+  linkSourceFile: async (sourcePath: string | null) => {
+    const state = get();
+    const active = state.getActiveFile();
+    if (!active) return;
+
+    if (!sourcePath) {
+      await invokeStopWatching();
+      set((s) => ({
+        watchedSourceName: null,
+        watchedSourcePath: null,
+        watchedSourceContent: '',
+        files: s.files.map((f) =>
+          f.id === active.id
+            ? { ...f, linkedSource: undefined, linkedSourcePath: undefined }
+            : f,
+        ),
+      }));
+      return;
+    }
+
+    const entry = state.sourceFiles.find((sf) => sf.path === sourcePath);
+    const sourceName =
+      entry?.name ?? sourcePath.split(/[\\/]/).pop() ?? 'source';
+
+    set((s) => ({
+      watchedSourceName: sourceName,
+      watchedSourcePath: sourcePath,
+      files: s.files.map((f) =>
+        f.id === active.id
+          ? { ...f, linkedSource: sourceName, linkedSourcePath: sourcePath }
+          : f,
+      ),
+    }));
+
+    useEditorStore
+      .getState()
+      .setLanguageHint(inferLangHintFromName(sourceName));
+
+    if (state.isDemoWorkspace || !isTauriRuntime()) {
+      set({ watchedSourceContent: RAW_JS_SOURCE_LINES.join('\n') });
+      return;
+    }
+
+    try {
+      const initial = await invokeWatchSourceFile(
+        sourcePath,
+        active.path,
+        useEditorStore.getState().getConversionConfig(),
+      );
+      if (initial) {
+        set({
+          watchedSourceContent: initial.sourceContent,
+          lastWatchSyncAt: Date.now(),
+        });
+      }
+    } catch (err) {
+      set({
+        errorMessage:
+          err instanceof Error ? err.message : `Failed to watch ${sourceName}`,
+      });
+    }
+  },
+
+  scheduleAutoSave: (content: string) => {
+    const state = get();
+    const active = state.getActiveFile();
+    if (!active) return;
+
+    const words = countWords(content);
+    set((s) => ({
+      saveStatus: s.isDemoWorkspace ? 'saved' : 'unsaved',
+      files: s.files.map((f) =>
+        f.id === active.id ? { ...f, wordCount: words } : f,
+      ),
+    }));
+
+    if (state.isDemoWorkspace) {
+      demoBuffers[active.id] = content;
+      return;
+    }
+
+    cancelPendingAutoSave();
+    const targetPath = active.path;
+
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      set({ saveStatus: 'saving' });
+      void invokeWriteFile(targetPath, content)
+        .then(() => {
+          set({ saveStatus: 'saved' });
+        })
+        .catch((err) => {
+          set({
+            saveStatus: 'unsaved',
+            errorMessage:
+              err instanceof Error ? err.message : 'Auto-save failed',
+          });
+        });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+  },
+
+  applySourceFileUpdate: (payload: SourceFileUpdatedEvent) => {
+    const state = get();
+    set({
+      watchedSourceContent: payload.sourceContent,
+      lastWatchSyncAt: Date.now(),
+    });
+
+    if (payload.detectedLanguage) {
+      useEditorStore.getState().setDetectedLanguage(payload.detectedLanguage);
+    }
+
+    const active = state.getActiveFile();
+    if (
+      active &&
+      payload.convertedMarkdown.trim().length > 0 &&
+      payload.targetMdPath.toLowerCase() === active.path.toLowerCase()
+    ) {
+      useEditorStore.getState().setDocumentText(payload.convertedMarkdown);
+      get().scheduleAutoSave(payload.convertedMarkdown);
+      useEditorStore
+        .getState()
+        .showStatusNote(`Synced from ${state.watchedSourceName ?? 'source'}`);
+    }
+  },
+
+  clearError: () => set({ errorMessage: null }),
+}));

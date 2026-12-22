@@ -1,8 +1,12 @@
 use crate::commands::{
-    load_config_from_path, save_config_to_path, ConversionConfig, ConvertBlockRequest,
-    ConvertBlockResponse, EngineMode, WorkspaceFile,
+    append_history_snapshot, convert_block_with_engine, create_note_in_folder,
+    load_config_from_path, rename_or_delete_note_on_disk, save_config_to_path,
+    scan_workspace_folder, ConversionConfig, ConvertBlockRequest, ConvertBlockResponse, EngineMode,
+    HistorySnapshot, WorkspaceFile,
 };
+use crate::engine::ollama::strip_outer_markdown_fence;
 use crate::engine::{convert_block, convert_document, warm_up};
+use crate::watcher::extract_and_convert_source;
 
 fn make_req(raw: &str, hint: Option<&str>, config: ConversionConfig) -> ConvertBlockRequest {
     ConvertBlockRequest {
@@ -317,6 +321,7 @@ fn ipc_structs_serialize_with_exact_camel_case_contract() {
         name: "patterns.md".to_string(),
         path: "practice-problems/patterns.md".to_string(),
         linked_source: Some("patterns.js".to_string()),
+        linked_source_path: Some("practice-problems/patterns.js".to_string()),
         word_count: 248,
     };
     let file_val = serde_json::to_value(&file).expect("serialize workspace file");
@@ -330,6 +335,7 @@ fn ipc_structs_serialize_with_exact_camel_case_contract() {
         rules_applied: vec!["heading_h2".to_string()],
         duration_ms: 0.25,
         changed: true,
+        fallback_note: None,
     };
     let resp_val = serde_json::to_value(&resp).expect("serialize response");
     assert_eq!(resp_val["blockId"], "b1");
@@ -365,3 +371,118 @@ fn config_persistence_round_trips_and_clamps_timeout() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+// ---------------------------------------------------------------------------
+// 6. Milestone 3: Local Filesystem, Companion Watcher & Ollama Fallback Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn workspace_scan_auto_matches_companion_source_and_supports_crud_and_history() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "driftmd-ws-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create temp workspace");
+
+    std::fs::write(temp_dir.join("patterns.md"), "# Patterns\n\nSome notes here.").unwrap();
+    std::fs::write(temp_dir.join("patterns.js"), "/*\nLayer 1: Cleaning\n*/\n").unwrap();
+    std::fs::write(temp_dir.join("helpers.py"), "# python note").unwrap();
+
+    let tree = scan_workspace_folder(&temp_dir).expect("scan workspace");
+    assert_eq!(tree.files.len(), 1);
+    assert_eq!(tree.files[0].name, "patterns.md");
+    assert_eq!(tree.files[0].linked_source.as_deref(), Some("patterns.js"));
+    assert_eq!(tree.source_files.len(), 2);
+
+    // Create, rename, and delete a note on disk.
+    let created = create_note_in_folder(&temp_dir, "arrays").expect("create note");
+    assert_eq!(created.name, "arrays.md");
+    assert!(temp_dir.join("arrays.md").exists());
+
+    let renamed = rename_or_delete_note_on_disk(
+        std::path::Path::new(&created.path),
+        "rename",
+        Some("array-methods"),
+    )
+    .expect("rename note")
+    .expect("renamed file payload");
+    assert_eq!(renamed.name, "array-methods.md");
+    assert!(temp_dir.join("array-methods.md").exists());
+    assert!(!temp_dir.join("arrays.md").exists());
+
+    let deleted = rename_or_delete_note_on_disk(
+        std::path::Path::new(&renamed.path),
+        "delete",
+        None,
+    )
+    .expect("delete note");
+    assert!(deleted.is_none());
+    assert!(!temp_dir.join("array-methods.md").exists());
+
+    // Record block snapshot to `.driftmd/history.json`.
+    append_history_snapshot(
+        &temp_dir,
+        HistorySnapshot {
+            block_id: "block-0".to_string(),
+            file_path: tree.files[0].path.clone(),
+            before_raw: "Layer 1: Cleaning".to_string(),
+            after_markdown: "## Layer 1: Cleaning".to_string(),
+            timestamp_ms: 1700000000000,
+        },
+    )
+    .expect("append history snapshot");
+    let history_raw = std::fs::read_to_string(temp_dir.join(".driftmd").join("history.json"))
+        .expect("read history.json");
+    assert!(history_raw.contains("## Layer 1: Cleaning"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn companion_watcher_extracts_and_converts_source_comments_and_code() {
+    warm_up();
+    let js_source = r#"/*
+Layer 1: String Cleaning
+A. Removing spaces
+use str.trim() which turns " Rahul " to "Rahul".
+*/
+
+export function clean(s) {
+  return s.trim();
+}"#;
+
+    let (md, lang, ms) = extract_and_convert_source(js_source, Some("js"), &ConversionConfig::default());
+    assert_eq!(lang.as_deref(), Some("js"));
+    assert!(ms < 10.0);
+    assert!(md.contains("## Layer 1: String Cleaning"));
+    assert!(md.contains("### A. Removing spaces"));
+    assert!(md.contains("`str.trim()`"));
+    assert!(md.contains("```js\nexport function clean(s) {"));
+}
+
+#[test]
+fn ollama_fence_cleaner_and_graceful_tier1_fallback_when_offline() {
+    assert_eq!(
+        strip_outer_markdown_fence("```markdown\n## Heading\n```"),
+        "## Heading"
+    );
+
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(async {
+        let mut cfg = ConversionConfig::default();
+        cfg.engine_mode = EngineMode::LocalOllama;
+        // Closed local port guarantees immediate connection refusal -> graceful fallback.
+        cfg.ollama_url = "http://127.0.0.1:1".to_string();
+
+        let res = convert_block_with_engine(make_req("Layer 1: Fallback Check", Some("js"), cfg)).await;
+        assert_eq!(res.markdown, "## Layer 1: Fallback Check");
+        assert!(res.changed);
+        assert!(res
+            .fallback_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("Ollama offline"));
+    });
+}
+

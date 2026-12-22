@@ -6,7 +6,11 @@ import {
   type EngineMode,
 } from '../types/ipc';
 import type { IdlePhase, IdleSnapshot } from '../editor/idleStateMachine';
-import { invokeLoadConfig, invokeSaveConfig } from '../utils/tauriIpc';
+import {
+  invokeConvertDocument,
+  invokeLoadConfig,
+  invokeSaveConfig,
+} from '../utils/tauriIpc';
 
 export const MIN_IDLE_TIMEOUT_SEC = 1;
 export const MAX_IDLE_TIMEOUT_SEC = 30;
@@ -22,6 +26,7 @@ export function countWords(text: string): number {
 export interface EditorActionsBridge {
   undoFormat: () => boolean;
   forceConvert: () => void;
+  formatDocument: () => Promise<void>;
 }
 
 export interface UndoBannerState {
@@ -57,8 +62,9 @@ export interface EditorState {
   settlingRemainingMs: number;
   showCountdown: boolean;
 
-  // Transient 4-second undo banner
+  // Transient 4-second undo banner & quiet status note (e.g. Ollama fallback / watch sync)
   undoBanner: UndoBannerState;
+  statusNote: string | null;
 
   // Imperative bridge to active CodeMirror view
   editorActions: EditorActionsBridge | null;
@@ -87,13 +93,17 @@ export interface EditorState {
   showUndoBanner: (blockCount?: number) => void;
   setUndoBannerHovered: (hovered: boolean) => void;
   dismissUndoBanner: () => void;
+  showStatusNote: (note: string) => void;
+  clearStatusNote: () => void;
   registerEditorActions: (actions: EditorActionsBridge | null) => void;
   triggerUndoFormat: () => boolean;
   triggerForceConvert: () => void;
+  triggerFormatDocument: () => Promise<void>;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let undoBannerTimer: ReturnType<typeof setTimeout> | null = null;
+let statusNoteTimer: ReturnType<typeof setTimeout> | null = null;
 
 function schedulePersistConfig(get: () => EditorState, immediate = false): void {
   if (saveTimer !== null) {
@@ -164,6 +174,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     hovered: false,
     blockCount: 0,
   },
+  statusNote: null,
 
   editorActions: null,
 
@@ -320,6 +331,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  showStatusNote: (note) => {
+    if (statusNoteTimer !== null) {
+      clearTimeout(statusNoteTimer);
+    }
+    set({ statusNote: note });
+    statusNoteTimer = setTimeout(() => {
+      statusNoteTimer = null;
+      set({ statusNote: null });
+    }, 5000);
+  },
+
+  clearStatusNote: () => {
+    if (statusNoteTimer !== null) {
+      clearTimeout(statusNoteTimer);
+      statusNoteTimer = null;
+    }
+    set({ statusNote: null });
+  },
+
   registerEditorActions: (actions) => set({ editorActions: actions }),
 
   triggerUndoFormat: () => {
@@ -334,5 +364,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   triggerForceConvert: () => {
     get().editorActions?.forceConvert();
+  },
+
+  triggerFormatDocument: async () => {
+    const actions = get().editorActions;
+    if (actions) {
+      await actions.formatDocument();
+      return;
+    }
+    const state = get();
+    if (!state.documentText.trim()) return;
+    const res = await invokeConvertDocument(
+      state.documentText,
+      state.getConversionConfig(),
+      state.languageHint,
+    );
+    if (res.fallbackNote) {
+      state.showStatusNote(res.fallbackNote);
+    }
+    if (res.detectedLanguage) {
+      state.setDetectedLanguage(res.detectedLanguage);
+    }
+    if (res.changed && res.markdown !== state.documentText) {
+      state.setDocumentText(res.markdown);
+      state.showStatusNote('Formatted document');
+    }
   },
 }));

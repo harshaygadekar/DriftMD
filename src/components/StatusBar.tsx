@@ -15,6 +15,7 @@ export const StatusBar: React.FC = () => {
   const detectedLanguage = useEditorStore((s) => s.detectedLanguage);
   const wordCount = useEditorStore((s) => s.wordCount);
   const undoBanner = useEditorStore((s) => s.undoBanner);
+  const statusNote = useEditorStore((s) => s.statusNote);
   const setUndoBannerHovered = useEditorStore((s) => s.setUndoBannerHovered);
   const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
 
@@ -117,6 +118,18 @@ export const StatusBar: React.FC = () => {
 
       {/* Right cluster */}
       <Stack direction="horizontal" vAlign="center" gap={3}>
+        {statusNote ? (
+          <span
+            style={{
+              fontSize: 11,
+              color: 'var(--state-paused)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {statusNote}
+          </span>
+        ) : null}
+
         {undoBanner.visible ? (
           <button
             type="button"

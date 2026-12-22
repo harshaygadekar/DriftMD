@@ -1,30 +1,54 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText, Link2, Moon, Plus, Sun } from 'lucide-react';
+import {
+  FileText,
+  FolderOpen,
+  Link2,
+  Moon,
+  Pencil,
+  Plus,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Stack } from '@astryxdesign/core/Stack';
-import { WORKSPACE_FILES, WORKSPACE_NAME } from '../data/patternsPlaceholder';
 import {
   MAX_SIDEBAR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   useUiStore,
 } from '../store/uiStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 
 export const Sidebar: React.FC = () => {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
-  const activeFileId = useUiStore((s) => s.activeFileId);
-  const setActiveFileId = useUiStore((s) => s.setActiveFileId);
   const themeMode = useUiStore((s) => s.themeMode);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
 
+  const isDemoWorkspace = useWorkspaceStore((s) => s.isDemoWorkspace);
+  const folderName = useWorkspaceStore((s) => s.folderName);
+  const files = useWorkspaceStore((s) => s.files);
+  const activeFileId = useWorkspaceStore((s) => s.activeFileId);
+  const saveStatus = useWorkspaceStore((s) => s.saveStatus);
+  const watchedSourceName = useWorkspaceStore((s) => s.watchedSourceName);
+  const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
+  const selectFile = useWorkspaceStore((s) => s.selectFile);
+  const createNewNote = useWorkspaceStore((s) => s.createNewNote);
+  const renameNote = useWorkspaceStore((s) => s.renameNote);
+  const deleteNote = useWorkspaceStore((s) => s.deleteNote);
+
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [newNoteName, setNewNoteName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
-  const activeFile =
-    WORKSPACE_FILES.find((f) => f.id === activeFileId) ?? WORKSPACE_FILES[0];
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const newInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -32,6 +56,21 @@ export const Sidebar: React.FC = () => {
       document.body.removeAttribute('data-resizing');
     };
   }, []);
+
+  useEffect(() => {
+    if (creatingNote) {
+      window.requestAnimationFrame(() => newInputRef.current?.focus());
+    }
+  }, [creatingNote]);
+
+  useEffect(() => {
+    if (renamingId) {
+      window.requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+    }
+  }, [renamingId]);
 
   const handleResizePointerDown = (e: React.PointerEvent<HTMLHRElement>) => {
     if (e.button !== 0 || !sidebarOpen) return;
@@ -75,6 +114,34 @@ export const Sidebar: React.FC = () => {
     }
   };
 
+  const submitNewNote = async () => {
+    const trimmed = newNoteName.trim();
+    setCreatingNote(false);
+    setNewNoteName('');
+    if (trimmed) {
+      await createNewNote(trimmed);
+    }
+  };
+
+  const submitRename = async (fileId: string) => {
+    const trimmed = renameValue.trim();
+    setRenamingId(null);
+    setRenameValue('');
+    if (trimmed) {
+      await renameNote(fileId, trimmed);
+    }
+  };
+
+  const footerStatusText = watchedSourceName
+    ? `Watching ${watchedSourceName}`
+    : isDemoWorkspace
+      ? 'Demo workspace'
+      : saveStatus === 'saving'
+        ? 'Saving…'
+        : saveStatus === 'unsaved'
+          ? 'Unsaved edits'
+          : 'Saved locally';
+
   return (
     <>
       <aside
@@ -111,7 +178,7 @@ export const Sidebar: React.FC = () => {
             hAlign="between"
             vAlign="center"
             paddingInlineStart={3}
-            paddingInlineEnd={2}
+            paddingInlineEnd={1.5}
             style={{
               height: 38,
               minHeight: 38,
@@ -120,6 +187,7 @@ export const Sidebar: React.FC = () => {
             }}
           >
             <span
+              title={folderName}
               style={{
                 fontSize: 12.5,
                 fontWeight: 500,
@@ -127,18 +195,33 @@ export const Sidebar: React.FC = () => {
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                minWidth: 0,
               }}
             >
-              {WORKSPACE_NAME}
+              {folderName}
             </span>
-            <IconButton
-              label="New note"
-              icon={<Plus size={14} strokeWidth={1.75} />}
-              variant="ghost"
-              size="sm"
-              tooltip="New note"
-              onClick={() => setActiveFileId(WORKSPACE_FILES[0].id)}
-            />
+
+            <Stack direction="horizontal" vAlign="center" gap={0.5} style={{ flexShrink: 0 }}>
+              <IconButton
+                label="Open folder"
+                icon={<FolderOpen size={13} strokeWidth={1.75} />}
+                variant="ghost"
+                size="sm"
+                tooltip="Open folder (Ctrl+O)"
+                onClick={() => void openFolderDialog()}
+              />
+              <IconButton
+                label="New note"
+                icon={<Plus size={14} strokeWidth={1.75} />}
+                variant="ghost"
+                size="sm"
+                tooltip="New note"
+                onClick={() => {
+                  setCreatingNote(true);
+                  setNewNoteName('');
+                }}
+              />
+            </Stack>
           </Stack>
 
           {/* Scrollable file list */}
@@ -156,87 +239,248 @@ export const Sidebar: React.FC = () => {
               gap: 2,
             }}
           >
-            {WORKSPACE_FILES.map((file) => {
+            {creatingNote ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitNewNote();
+                }}
+                style={{ padding: '2px 4px 4px' }}
+              >
+                <input
+                  ref={newInputRef}
+                  type="text"
+                  value={newNoteName}
+                  onChange={(e) => setNewNoteName(e.target.value)}
+                  onBlur={() => void submitNewNote()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingNote(false);
+                      setNewNoteName('');
+                    }
+                  }}
+                  placeholder="note-name.md"
+                  aria-label="New note name"
+                  style={{
+                    width: '100%',
+                    height: 28,
+                    padding: '0 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--accent-sage-border)',
+                    background: 'var(--surface-canvas)',
+                    color: 'var(--text-primary)',
+                    fontFamily: 'var(--font-sans)',
+                    fontSize: 12.5,
+                  }}
+                />
+              </form>
+            ) : null}
+
+            {files.length === 0 && !creatingNote ? (
+              <Stack
+                direction="vertical"
+                hAlign="center"
+                gap={2}
+                padding={4}
+                style={{ textAlign: 'center', marginTop: 12 }}
+              >
+                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  No .md notes in this folder
+                </span>
+                <Button
+                  label="Create note"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setCreatingNote(true)}
+                />
+              </Stack>
+            ) : null}
+
+            {files.map((file) => {
               const isActive = file.id === activeFileId;
               const isHovered = hoveredId === file.id;
+              const isRenaming = renamingId === file.id;
+
+              if (isRenaming) {
+                return (
+                  <form
+                    key={file.id}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitRename(file.id);
+                    }}
+                    style={{ padding: '1px 4px' }}
+                  >
+                    <input
+                      ref={renameInputRef}
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={() => void submitRename(file.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setRenamingId(null);
+                          setRenameValue('');
+                        }
+                      }}
+                      aria-label={`Rename ${file.name}`}
+                      style={{
+                        width: '100%',
+                        height: 28,
+                        padding: '0 8px',
+                        borderRadius: 6,
+                        border: '1px solid var(--accent-sage-border)',
+                        background: 'var(--surface-canvas)',
+                        color: 'var(--text-primary)',
+                        fontFamily: 'var(--font-sans)',
+                        fontSize: 12.5,
+                      }}
+                    />
+                  </form>
+                );
+              }
+
               return (
-                <button
+                <span
                   key={file.id}
-                  type="button"
-                  onClick={() => setActiveFileId(file.id)}
                   onMouseEnter={() => setHoveredId(file.id)}
                   onMouseLeave={() => setHoveredId(null)}
-                  aria-current={isActive ? 'page' : undefined}
                   style={{
                     width: '100%',
                     height: 30,
                     minHeight: 30,
-                    padding: '0 10px',
                     borderRadius: 6,
-                    border: 'none',
                     background: isActive
                       ? 'var(--surface-active-item)'
                       : isHovered
                         ? 'var(--surface-hover)'
                         : 'transparent',
-                    color: isActive
-                      ? 'var(--text-primary)'
-                      : 'var(--text-secondary)',
-                    fontFamily: 'var(--font-sans)',
-                    fontSize: 13,
-                    fontWeight: isActive ? 500 : 400,
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 8,
-                    textAlign: 'left',
-                    cursor: 'pointer',
+                    paddingRight: 4,
                     flexShrink: 0,
-                    transition:
-                      'background-color 120ms var(--ease-calm), color 120ms var(--ease-calm)',
+                    transition: 'background-color 120ms var(--ease-calm)',
                   }}
                 >
-                  {isActive ? (
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 5,
-                        height: 5,
-                        borderRadius: '50%',
-                        background: 'var(--accent-sage)',
-                        marginLeft: 4,
-                        marginRight: 4,
-                        flexShrink: 0,
-                      }}
-                    />
-                  ) : (
-                    <FileText
-                      size={13}
-                      strokeWidth={1.65}
-                      style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}
-                    />
-                  )}
-
-                  <span
+                  <button
+                    type="button"
+                    onClick={() => void selectFile(file.id)}
+                    aria-current={isActive ? 'page' : undefined}
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      height: '100%',
+                      padding: '0 6px 0 10px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: isActive
+                        ? 'var(--text-primary)'
+                        : 'var(--text-secondary)',
+                      fontFamily: 'var(--font-sans)',
+                      fontSize: 13,
+                      fontWeight: isActive ? 500 : 400,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      textAlign: 'left',
+                      cursor: 'pointer',
                     }}
                   >
-                    {file.name}
-                  </span>
+                    {isActive ? (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 5,
+                          height: 5,
+                          borderRadius: '50%',
+                          background: 'var(--accent-sage)',
+                          marginLeft: 4,
+                          marginRight: 4,
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : (
+                      <FileText
+                        size={13}
+                        strokeWidth={1.65}
+                        style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}
+                      />
+                    )}
 
-                  {file.linkedSource ? (
-                    <Link2
-                      size={13}
-                      strokeWidth={1.65}
-                      aria-label={`Linked to ${file.linkedSource}`}
-                      style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}
-                    />
+                    <span
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {file.name}
+                    </span>
+
+                    {file.linkedSource && !isHovered ? (
+                      <Link2
+                        size={13}
+                        strokeWidth={1.65}
+                        aria-label={`Linked to ${file.linkedSource}`}
+                        style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}
+                      />
+                    ) : null}
+                  </button>
+
+                  {isHovered ? (
+                    <Stack direction="horizontal" vAlign="center" gap={0.5} style={{ flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        aria-label={`Rename ${file.name}`}
+                        title="Rename note"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingId(file.id);
+                          setRenameValue(file.name);
+                        }}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          border: 'none',
+                          borderRadius: 4,
+                          background: 'transparent',
+                          color: 'var(--text-tertiary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Pencil size={11} strokeWidth={1.75} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${file.name}`}
+                        title="Delete note"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void deleteNote(file.id);
+                        }}
+                        style={{
+                          width: 22,
+                          height: 22,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          border: 'none',
+                          borderRadius: 4,
+                          background: 'transparent',
+                          color: 'var(--text-tertiary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Trash2 size={11} strokeWidth={1.75} />
+                      </button>
+                    </Stack>
                   ) : null}
-                </button>
+                </span>
               );
             })}
           </nav>
@@ -251,20 +495,30 @@ export const Sidebar: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 6,
               flexShrink: 0,
             }}
           >
-            <span
+            <button
+              type="button"
+              onClick={() => void openFolderDialog()}
+              title="Open local workspace folder"
               style={{
+                border: 'none',
+                background: 'transparent',
+                padding: 0,
                 fontSize: 11.5,
+                fontFamily: 'var(--font-sans)',
                 color: 'var(--text-secondary)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                cursor: 'pointer',
+                textAlign: 'left',
               }}
             >
-              {activeFile.linkedSource ? 'Syncing .js comments' : 'Local folder'}
-            </span>
+              {footerStatusText}
+            </button>
 
             <IconButton
               label={

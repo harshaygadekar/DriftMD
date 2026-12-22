@@ -1,5 +1,6 @@
 pub mod code_detect;
 pub mod comments;
+pub mod ollama;
 pub mod structure;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub fn convert_block(req: &ConvertBlockRequest) -> ConvertBlockResponse {
             rules_applied: Vec::new(),
             duration_ms: elapsed_ms(start),
             changed: false,
+            fallback_note: None,
         };
     }
 
@@ -76,6 +78,7 @@ pub fn convert_block(req: &ConvertBlockRequest) -> ConvertBlockResponse {
         rules_applied,
         duration_ms: elapsed_ms(start),
         changed,
+        fallback_note: None,
     }
 }
 

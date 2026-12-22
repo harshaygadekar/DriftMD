@@ -3,6 +3,11 @@ import {
   type ConversionConfig,
   type ConvertBlockRequest,
   type ConvertBlockResponse,
+  type FilePayload,
+  type HistorySnapshot,
+  type SourceFileUpdatedEvent,
+  type WorkspaceFile,
+  type WorkspaceTree,
 } from '../types/ipc';
 
 export function isTauriRuntime(): boolean {
@@ -79,4 +84,114 @@ export async function invokeSaveConfig(config: ConversionConfig): Promise<void> 
   } catch {
     // Non-fatal persistence failure; keep UI responsive.
   }
+}
+
+export async function pickWorkspaceFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: 'Open DriftMD Workspace Folder',
+  });
+  return typeof selected === 'string' ? selected : null;
+}
+
+export async function invokeOpenWorkspaceFolder(
+  path: string,
+): Promise<WorkspaceTree> {
+  return invokeTauri<WorkspaceTree>('open_workspace_folder', { path });
+}
+
+export async function invokeReadFile(path: string): Promise<FilePayload> {
+  return invokeTauri<FilePayload>('read_file', { path });
+}
+
+export async function invokeWriteFile(
+  path: string,
+  content: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invokeTauri<void>('write_file', { path, content });
+}
+
+export async function invokeCreateNote(
+  folderPath: string,
+  name: string,
+): Promise<WorkspaceFile> {
+  return invokeTauri<WorkspaceFile>('create_note', { folderPath, name });
+}
+
+export async function invokeRenameOrDeleteNote(
+  path: string,
+  action: 'rename' | 'delete',
+  newName?: string,
+): Promise<WorkspaceFile | null> {
+  return invokeTauri<WorkspaceFile | null>('rename_or_delete_note', {
+    path,
+    action,
+    newName: newName ?? null,
+  });
+}
+
+export async function invokeRecordHistorySnapshot(
+  workspaceRoot: string,
+  snapshot: HistorySnapshot,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invokeTauri<void>('record_history_snapshot', {
+      workspaceRoot,
+      snapshot,
+    });
+  } catch {
+    // Non-fatal snapshot error; never block writing flow.
+  }
+}
+
+export async function invokeWatchSourceFile(
+  sourcePath: string,
+  targetMdPath: string,
+  config: ConversionConfig,
+): Promise<SourceFileUpdatedEvent | null> {
+  if (!isTauriRuntime()) return null;
+  return invokeTauri<SourceFileUpdatedEvent>('watch_source_file', {
+    sourcePath,
+    targetMdPath,
+    config,
+  });
+}
+
+export async function invokeStopWatching(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invokeTauri<void>('stop_watching');
+  } catch {
+    // Ignore stop errors.
+  }
+}
+
+export async function invokeCheckOllamaStatus(
+  ollamaUrl: string,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invokeTauri<boolean>('check_ollama_status', { ollamaUrl });
+  } catch {
+    return false;
+  }
+}
+
+export async function listenSourceFileUpdated(
+  handler: (event: SourceFileUpdatedEvent) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<SourceFileUpdatedEvent>('source-file-updated', (ev) => {
+    handler(ev.payload);
+  });
 }

@@ -10,7 +10,9 @@ import { Titlebar } from './components/Titlebar';
 import { WindowResizeHandles } from './components/WindowResizeHandles';
 import { useEditorStore } from './store/editorStore';
 import { SPLIT_AUTO_COLLAPSE_WIDTH, useUiStore } from './store/uiStore';
+import { useWorkspaceStore } from './store/workspaceStore';
 import { applyDocumentTheme, driftTheme } from './theme/driftTheme';
+import { listenSourceFileUpdated } from './utils/tauriIpc';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -39,6 +41,8 @@ export const App: React.FC = () => {
   const undoBannerVisible = useEditorStore((s) => s.undoBanner.visible);
   const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
   const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
+  const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
+  const applySourceFileUpdate = useWorkspaceStore((s) => s.applySourceFileUpdate);
 
   const prevWidthRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -48,6 +52,25 @@ export const App: React.FC = () => {
   useEffect(() => {
     void hydrateConfig();
   }, [hydrateConfig]);
+
+  // Subscribe to Rust `source-file-updated` events for VS Code Companion Watch Mode.
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let mounted = true;
+    void listenSourceFileUpdated((payload) => {
+      if (mounted) applySourceFileUpdate(payload);
+    }).then((unlisten) => {
+      if (mounted) {
+        cleanup = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, [applySourceFileUpdate]);
 
   useEffect(() => {
     applyDocumentTheme(themeMode);
@@ -82,6 +105,12 @@ export const App: React.FC = () => {
       if (key === 'k' && !e.shiftKey) {
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
+        return;
+      }
+
+      if (key === 'o' && !e.shiftKey) {
+        e.preventDefault();
+        void openFolderDialog();
         return;
       }
 
@@ -131,6 +160,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     commandPaletteOpen,
+    openFolderDialog,
     setCommandPaletteOpen,
     settingsOpen,
     setSettingsOpen,

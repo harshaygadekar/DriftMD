@@ -16,9 +16,9 @@ import {
 } from '@astryxdesign/core/SegmentedControl';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { WORKSPACE_FILES, WORKSPACE_NAME } from '../data/patternsPlaceholder';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore, type ViewMode } from '../store/uiStore';
+import { useWorkspaceStore } from '../store/workspaceStore';
 import {
   closeWindow,
   minimizeWindow,
@@ -39,7 +39,10 @@ export const Titlebar: React.FC = () => {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
-  const activeFileId = useUiStore((s) => s.activeFileId);
+  const folderName = useWorkspaceStore((s) => s.folderName);
+  const files = useWorkspaceStore((s) => s.files);
+  const activeFileId = useWorkspaceStore((s) => s.activeFileId);
+  const watchedSourceName = useWorkspaceStore((s) => s.watchedSourceName);
   const pauseLocked = useEditorStore((s) => s.pauseLocked);
   const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
@@ -47,8 +50,7 @@ export const Titlebar: React.FC = () => {
   const isMaximized = useUiStore((s) => s.isWindowMaximized);
   const setIsMaximized = useUiStore((s) => s.setIsWindowMaximized);
 
-  const activeFile =
-    WORKSPACE_FILES.find((f) => f.id === activeFileId) ?? WORKSPACE_FILES[0];
+  const activeFile = files.find((f) => f.id === activeFileId) ?? files[0] ?? null;
 
   useEffect(() => {
     let cleanup: (() => void) | null = null;
@@ -142,14 +144,14 @@ export const Titlebar: React.FC = () => {
             minWidth: 0,
           }}
         >
-          <span style={{ color: 'var(--text-secondary)' }}>{WORKSPACE_NAME}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{folderName}</span>
           <span style={{ color: 'var(--text-tertiary)' }}>/</span>
           <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-            {activeFile.name}
+            {activeFile?.name ?? 'untitled.md'}
           </span>
         </nav>
 
-        {activeFile.linkedSource ? (
+        {watchedSourceName ? (
           <span
             data-tauri-drag-region
             style={{
@@ -181,7 +183,7 @@ export const Titlebar: React.FC = () => {
                 flexShrink: 0,
               }}
             />
-            Watching {activeFile.linkedSource}
+            Watching {watchedSourceName}
           </span>
         ) : null}
       </Stack>

@@ -27,7 +27,12 @@ import { markdown } from '@codemirror/lang-markdown';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import type { ThemeMode } from '../theme/driftTheme';
 import { useEditorStore } from '../store/editorStore';
-import { invokeConvertBlock } from '../utils/tauriIpc';
+import { useWorkspaceStore } from '../store/workspaceStore';
+import {
+  invokeConvertBlock,
+  invokeConvertDocument,
+  invokeRecordHistorySnapshot,
+} from '../utils/tauriIpc';
 import {
   findBlockAtPos,
   findBlocks,
@@ -245,7 +250,53 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
   ];
 
   if (opts.mode === 'raw') {
-    extensions.push(keymap.of([...defaultKeymap, ...historyKeymap]));
+    const rawActionsPlugin = ViewPlugin.fromClass(
+      class {
+        private readonly view: EditorView;
+        constructor(view: EditorView) {
+          this.view = view;
+          useEditorStore.getState().registerEditorActions({
+            undoFormat: () => undo(this.view),
+            forceConvert: () => {
+              void this.formatEntireDocument();
+            },
+            formatDocument: () => this.formatEntireDocument(),
+          });
+        }
+        async formatEntireDocument(): Promise<void> {
+          const store = useEditorStore.getState();
+          const current = this.view.state.doc.toString();
+          if (!current.trim()) return;
+          const res = await invokeConvertDocument(
+            current,
+            store.getConversionConfig(),
+            store.languageHint,
+          );
+          if (res.fallbackNote) {
+            store.showStatusNote(res.fallbackNote);
+          }
+          if (res.detectedLanguage) {
+            store.setDetectedLanguage(res.detectedLanguage);
+          }
+          if (res.changed && res.markdown !== current) {
+            this.view.dispatch({
+              changes: { from: 0, to: current.length, insert: res.markdown },
+              annotations: [
+                driftAutoFormatAnnotation.of(true),
+                isolateHistory.of('full'),
+                Transaction.addToHistory.of(true),
+              ],
+            });
+            store.showUndoBanner(1);
+          }
+        }
+        destroy() {
+          useEditorStore.getState().registerEditorActions(null);
+        }
+      },
+    );
+
+    extensions.push(rawActionsPlugin, keymap.of([...defaultKeymap, ...historyKeymap]));
     return extensions;
   }
 
@@ -321,6 +372,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       useEditorStore.getState().registerEditorActions({
         undoFormat: () => this.performFormatUndo(),
         forceConvert: () => this.performForceConvert(),
+        formatDocument: () => this.performFormatDocument(),
       });
     }
 
@@ -393,6 +445,64 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       }
     }
 
+    public async performFormatDocument(): Promise<void> {
+      const capturedVersion = this.docVersion;
+      const store = useEditorStore.getState();
+      const rawDoc = this.view.state.doc.toString();
+      if (!rawDoc.trim()) return;
+
+      try {
+        const res = await invokeConvertDocument(
+          rawDoc,
+          store.getConversionConfig(),
+          store.languageHint,
+        );
+
+        if (this.destroyed || this.docVersion !== capturedVersion) {
+          return;
+        }
+
+        if (res.fallbackNote) {
+          store.showStatusNote(res.fallbackNote);
+        }
+
+        if (res.detectedLanguage) {
+          store.setDetectedLanguage(res.detectedLanguage);
+        }
+
+        if (res.changed && res.markdown !== rawDoc) {
+          this.view.dispatch({
+            changes: { from: 0, to: rawDoc.length, insert: res.markdown },
+            selection: { anchor: Math.min(res.markdown.length, this.view.state.selection.main.head) },
+            annotations: [
+              driftAutoFormatAnnotation.of(true),
+              isolateHistory.of('full'),
+              Transaction.addToHistory.of(true),
+            ],
+          });
+
+          this.lastWasAutoFormat = true;
+          const settledSnap = this.machine.onConversionComplete();
+          store.setIdleSnapshot(settledSnap);
+          store.showUndoBanner(1);
+
+          const ws = useWorkspaceStore.getState();
+          const activeFile = ws.getActiveFile();
+          if (ws.rootPath && activeFile) {
+            void invokeRecordHistorySnapshot(ws.rootPath, {
+              blockId: 'document',
+              filePath: activeFile.path,
+              beforeRaw: rawDoc,
+              afterMarkdown: res.markdown,
+              timestampMs: Date.now(),
+            });
+          }
+        }
+      } catch {
+        // Ignore transient conversion errors cleanly.
+      }
+    }
+
     private ensureTicking() {
       if (this.rafId !== null || this.destroyed) return;
       const loop = () => {
@@ -442,6 +552,10 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           return;
         }
 
+        if (res.fallbackNote) {
+          useEditorStore.getState().showStatusNote(res.fallbackNote);
+        }
+
         if (res.detectedLanguage) {
           useEditorStore.getState().setDetectedLanguage(res.detectedLanguage);
         }
@@ -480,6 +594,18 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           const settledSnap = this.machine.onConversionComplete();
           useEditorStore.getState().setIdleSnapshot(settledSnap);
           useEditorStore.getState().showUndoBanner(1);
+
+          const ws = useWorkspaceStore.getState();
+          const activeFile = ws.getActiveFile();
+          if (ws.rootPath && activeFile) {
+            void invokeRecordHistorySnapshot(ws.rootPath, {
+              blockId: targetBlock.id,
+              filePath: activeFile.path,
+              beforeRaw: targetBlock.text,
+              afterMarkdown: res.markdown,
+              timestampMs: Date.now(),
+            });
+          }
 
           if (this.washTimer !== null) window.clearTimeout(this.washTimer);
           this.washTimer = window.setTimeout(() => {

@@ -40,6 +40,7 @@ export interface ConvertBlockResponse {
   rulesApplied: string[];         // e.g. ["strip_comment", "arrow_table", "inline_code"]
   durationMs: number;
   changed: boolean;
+  fallbackNote?: string;
 }
 
 export interface WorkspaceFile {
@@ -47,5 +48,42 @@ export interface WorkspaceFile {
   name: string;
   path: string;
   linkedSource?: string;
+  linkedSourcePath?: string;
   wordCount: number;
+}
+
+export interface SourceFileEntry {
+  name: string;
+  path: string;
+  extension: string;
+}
+
+export interface WorkspaceTree {
+  rootPath: string;
+  folderName: string;
+  files: WorkspaceFile[];
+  sourceFiles: SourceFileEntry[];
+}
+
+export interface FilePayload {
+  path: string;
+  content: string;
+  wordCount: number;
+}
+
+export interface HistorySnapshot {
+  blockId: string;
+  filePath: string;
+  beforeRaw: string;
+  afterMarkdown: string;
+  timestampMs: number;
+}
+
+export interface SourceFileUpdatedEvent {
+  sourcePath: string;
+  targetMdPath: string;
+  sourceContent: string;
+  convertedMarkdown: string;
+  detectedLanguage: string | null;
+  durationMs: number;
 }
