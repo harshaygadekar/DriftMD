@@ -486,3 +486,118 @@ fn ollama_fence_cleaner_and_graceful_tier1_fallback_when_offline() {
     });
 }
 
+#[test]
+fn legacy_config_json_without_is_manual_mode_deserializes_cleanly() {
+    let legacy_json = r#"{
+        "idleTimeoutMs": 4000,
+        "autoFormatEnabled": true,
+        "pauseLocked": false,
+        "engineMode": "local_instant",
+        "stripCodeComments": true,
+        "arrowsToTables": true,
+        "ollamaUrl": "http://localhost:11434",
+        "ollamaModel": "qwen2.5:3b"
+    }"#;
+
+    let parsed: ConversionConfig =
+        serde_json::from_str(legacy_json).expect("deserialize legacy config without isManualMode");
+    assert_eq!(parsed.idle_timeout_ms, 4_000);
+    assert_eq!(parsed.is_manual_mode, None);
+    assert_eq!(parsed.engine_mode, EngineMode::LocalInstant);
+
+    // Also verify load_config_from_path handles legacy file on disk.
+    let temp_dir = std::env::temp_dir().join(format!(
+        "driftmd-legacy-cfg-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let cfg_path = temp_dir.join("config.json");
+    std::fs::write(&cfg_path, legacy_json).expect("write legacy config");
+
+    let loaded = load_config_from_path(&cfg_path).expect("load legacy config from disk");
+    assert_eq!(loaded.is_manual_mode, None);
+    assert_eq!(loaded.idle_timeout_ms, 4_000);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn note_create_and_rename_reject_empty_invalid_and_traversal_names() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "driftmd-note-validation-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+    let invalid_names = [
+        "",
+        "   ",
+        ".",
+        ".md",
+        "../escape",
+        "sub/note",
+        "sub\\note",
+        "a..b",
+        "bad:name",
+        "bad*name",
+        "null\0byte",
+    ];
+    for name in invalid_names {
+        let err = create_note_in_folder(&temp_dir, name)
+            .expect_err(&format!("expected create_note error for {name:?}"));
+        assert!(!err.is_empty(), "error message must be non-empty for {name:?}");
+    }
+
+    let valid = create_note_in_folder(&temp_dir, "valid-note").expect("create valid note");
+    for name in invalid_names {
+        let err = rename_or_delete_note_on_disk(
+            std::path::Path::new(&valid.path),
+            "rename",
+            Some(name),
+        )
+        .expect_err(&format!("expected rename error for {name:?}"));
+        assert!(!err.is_empty(), "error message must be non-empty for {name:?}");
+    }
+
+    let traversal_path = temp_dir.join("..").join("outside.md");
+    assert!(rename_or_delete_note_on_disk(&traversal_path, "delete", None).is_err());
+
+    let missing_name = rename_or_delete_note_on_disk(
+        std::path::Path::new(&valid.path),
+        "rename",
+        None,
+    )
+    .expect_err("rename without new_name must error");
+    assert!(missing_name.contains("required"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn ollama_fence_cleaner_keeps_non_markdown_fences_and_handles_empty_model() {
+    let js_fence = "```js\nconst a = 1;\n```";
+    assert_eq!(strip_outer_markdown_fence(js_fence), js_fence);
+
+    let prefixed = "```markdownish\nhello\n```";
+    assert_eq!(strip_outer_markdown_fence(prefixed), prefixed);
+
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    rt.block_on(async {
+        let mut cfg = ConversionConfig::default();
+        cfg.engine_mode = EngineMode::LocalOllama;
+        cfg.ollama_model = "   ".to_string();
+        cfg.ollama_url = "http://127.0.0.1:1".to_string();
+
+        let res = convert_block_with_engine(make_req("Layer 1: Empty Model", None, cfg)).await;
+        assert_eq!(res.markdown, "## Layer 1: Empty Model");
+        assert!(res
+            .fallback_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("Ollama offline"));
+    });
+}
+
+

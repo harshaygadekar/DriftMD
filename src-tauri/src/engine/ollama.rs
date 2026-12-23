@@ -38,6 +38,11 @@ pub async fn polish_with_ollama(
         return Err("Ollama URL is empty".to_string());
     }
 
+    let model = config.ollama_model.trim();
+    if model.is_empty() {
+        return Err("Ollama model is empty".to_string());
+    }
+
     let endpoint = format!("{base}/api/generate");
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_millis(1_500))
@@ -46,7 +51,7 @@ pub async fn polish_with_ollama(
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
     let payload = OllamaGenerateRequest {
-        model: config.ollama_model.trim(),
+        model,
         system: SYSTEM_PROMPT,
         prompt: raw_text,
         stream: false,
@@ -104,8 +109,10 @@ pub fn strip_outer_markdown_fence(output: &str) -> String {
         .strip_prefix("```markdown")
         .or_else(|| trimmed.strip_prefix("```md"))
     {
-        if let Some(inner) = rest.strip_suffix("```") {
-            return inner.trim().to_string();
+        if rest.starts_with('\n') || rest.starts_with('\r') {
+            if let Some(inner) = rest.strip_suffix("```") {
+                return inner.trim().to_string();
+            }
         }
     }
     trimmed.to_string()

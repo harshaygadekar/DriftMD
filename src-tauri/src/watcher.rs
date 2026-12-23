@@ -19,6 +19,14 @@ struct ActiveWatcher {
 #[derive(Default)]
 pub struct WatcherState {
     active: Mutex<Option<ActiveWatcher>>,
+    shared_config: Arc<Mutex<ConversionConfig>>,
+}
+
+fn read_shared_config(shared: &Arc<Mutex<ConversionConfig>>) -> ConversionConfig {
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 impl WatcherState {
@@ -28,6 +36,26 @@ impl WatcherState {
                 prev.stop_flag.store(true, Ordering::SeqCst);
             }
         }
+    }
+
+    /// Updates the shared conversion configuration read live by the active watcher thread.
+    pub fn update_config(&self, config: ConversionConfig) {
+        let clean = config.sanitized();
+        let mut guard = self
+            .shared_config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = clean;
+    }
+
+    /// Returns a snapshot of the current sanitized conversion configuration.
+    pub fn current_config(&self) -> ConversionConfig {
+        read_shared_config(&self.shared_config)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared_config_handle(&self) -> Arc<Mutex<ConversionConfig>> {
+        Arc::clone(&self.shared_config)
     }
 
     pub fn watch(
@@ -84,6 +112,10 @@ impl WatcherState {
             .watch(&parent_dir, RecursiveMode::NonRecursive)
             .map_err(|e| format!("Failed to watch {}: {e}", parent_dir.display()))?;
 
+        // Publish sanitized config only once watcher setup succeeds.
+        self.update_config(config);
+        let config_for_thread = Arc::clone(&self.shared_config);
+
         let stop_for_thread = Arc::clone(&stop_flag);
         let source_for_thread = source_path.clone();
         let target_for_thread = target_md_path.clone();
@@ -110,10 +142,11 @@ impl WatcherState {
                         if let Some(ts) = pending_since {
                             if ts.elapsed() >= DEBOUNCE_WINDOW {
                                 pending_since = None;
+                                let latest_config = read_shared_config(&config_for_thread);
                                 if let Ok(payload) = process_source_update(
                                     &source_for_thread,
                                     &target_for_thread,
-                                    &config,
+                                    &latest_config,
                                 ) {
                                     let _ = app.emit("source-file-updated", payload);
                                 }
@@ -265,4 +298,90 @@ pub fn process_source_update(
         detected_language,
         duration_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::EngineMode;
+
+    #[test]
+    fn watcher_state_update_config_propagates_live_to_shared_handle() {
+        let state = WatcherState::default();
+        let thread_handle = state.shared_config_handle();
+
+        // Starts with sanitized defaults.
+        let initial = read_shared_config(&thread_handle);
+        assert!(initial.strip_code_comments);
+        assert!(initial.arrows_to_tables);
+        assert_eq!(initial.engine_mode, EngineMode::LocalInstant);
+
+        // Simulate toggling options via save_config while watcher thread holds the Arc.
+        let mut updated = initial.clone();
+        updated.strip_code_comments = false;
+        updated.arrows_to_tables = false;
+        updated.engine_mode = EngineMode::LocalOllama;
+        updated.idle_timeout_ms = 99_000;
+        updated.ollama_url = "   ".to_string();
+        updated.ollama_model = "".to_string();
+
+        state.update_config(updated);
+
+        let observed = read_shared_config(&thread_handle);
+        assert!(!observed.strip_code_comments);
+        assert!(!observed.arrows_to_tables);
+        assert_eq!(observed.engine_mode, EngineMode::LocalOllama);
+        assert_eq!(observed.idle_timeout_ms, 30_000);
+        assert_eq!(observed.ollama_url, "http://localhost:11434");
+        assert_eq!(observed.ollama_model, "qwen2.5:3b");
+        assert_eq!(state.current_config(), observed);
+    }
+
+    #[test]
+    fn watcher_live_config_changes_process_source_update_output() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "driftmd-watcher-live-cfg-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+        let source_path = temp_dir.join("notes.js");
+        let target_path = temp_dir.join("notes.md");
+        fs::write(
+            &source_path,
+            "/*\n * // -> defines a regex\n * \\s -> matches whitespace\n */\n",
+        )
+        .expect("write source file");
+
+        let state = WatcherState::default();
+        let thread_handle = state.shared_config_handle();
+
+        // With defaults (strip_code_comments = true, arrows_to_tables = true), renders Markdown table.
+        let before = process_source_update(
+            &source_path,
+            &target_path,
+            &read_shared_config(&thread_handle),
+        )
+        .expect("process before update");
+        assert!(!before.converted_markdown.contains("/*"));
+        assert!(before.converted_markdown.contains("| Token | Meaning |"));
+
+        // Toggle both flags off live via update_config.
+        let mut next_cfg = state.current_config();
+        next_cfg.strip_code_comments = false;
+        next_cfg.arrows_to_tables = false;
+        state.update_config(next_cfg);
+
+        let after = process_source_update(
+            &source_path,
+            &target_path,
+            &read_shared_config(&thread_handle),
+        )
+        .expect("process after update");
+        assert!(after.converted_markdown.contains("/*"));
+        assert!(!after.converted_markdown.contains("| Token | Meaning |"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
 }

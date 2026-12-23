@@ -165,14 +165,36 @@ fn sanitize_note_filename(name: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("Note name cannot be empty".to_string());
     }
+    if trimmed.contains('\0') {
+        return Err("Note name cannot contain null bytes".to_string());
+    }
     if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
-        return Err("Note name cannot contain path separators".to_string());
+        return Err(
+            "Note name cannot contain path separators or traversal sequences ('..')".to_string(),
+        );
     }
-    if trimmed.to_ascii_lowercase().ends_with(".md") {
-        Ok(trimmed.to_string())
+    if trimmed == "." {
+        return Err("Note name cannot be '.'".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+    {
+        return Err(
+            "Note name contains invalid filename characters (< > : \" | ? * or control characters)"
+                .to_string(),
+        );
+    }
+    let normalized = if trimmed.to_ascii_lowercase().ends_with(".md") {
+        trimmed.to_string()
     } else {
-        Ok(format!("{trimmed}.md"))
+        format!("{trimmed}.md")
+    };
+    let stem = normalized[..normalized.len() - 3].trim();
+    if stem.is_empty() {
+        return Err("Note name cannot be empty".to_string());
     }
+    Ok(normalized)
 }
 
 pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
@@ -277,6 +299,9 @@ pub fn create_note_in_folder(folder: &Path, name: &str) -> Result<WorkspaceFile,
     }
     let filename = sanitize_note_filename(name)?;
     let target = folder.join(&filename);
+    if target.parent() != Some(folder) {
+        return Err("Invalid note path: must stay within workspace folder".to_string());
+    }
     if target.exists() {
         return Err(format!("Note already exists: {filename}"));
     }
@@ -305,6 +330,12 @@ pub fn rename_or_delete_note_on_disk(
     action: &str,
     new_name: Option<&str>,
 ) -> Result<Option<WorkspaceFile>, String> {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Invalid note path: path traversal ('..') is not allowed".to_string());
+    }
     if !path.exists() || !path.is_file() {
         return Err(format!("File does not exist: {}", path.display()));
     }
@@ -322,6 +353,9 @@ pub fn rename_or_delete_note_on_disk(
                 .parent()
                 .ok_or_else(|| "File has no parent directory".to_string())?;
             let next_path = parent.join(&filename);
+            if next_path.parent() != Some(parent) {
+                return Err("Invalid note path: must stay within parent directory".to_string());
+            }
             if next_path == path {
                 let content = fs::read_to_string(path).unwrap_or_default();
                 let full = path.to_string_lossy().to_string();
@@ -423,7 +457,7 @@ pub async fn convert_block_with_engine(req: ConvertBlockRequest) -> ConvertBlock
     if req.config.engine_mode == EngineMode::LocalOllama && !req.raw_text.trim().is_empty() {
         match ollama::polish_with_ollama(&req.raw_text, &req.config).await {
             Ok(polished) => {
-                let normalized_raw = req.raw_text.replace("\r\n", "\n");
+                let normalized_raw = req.raw_text.replace("\r\n", "\n").replace('\r', "\n");
                 let changed = polished.trim() != normalized_raw.trim();
                 tier1.markdown = polished;
                 tier1.changed = changed;
@@ -469,9 +503,15 @@ pub fn load_config(app: AppHandle) -> Result<ConversionConfig, String> {
 }
 
 #[tauri::command]
-pub fn save_config(app: AppHandle, config: ConversionConfig) -> Result<(), String> {
+pub fn save_config(
+    app: AppHandle,
+    state: State<'_, WatcherState>,
+    config: ConversionConfig,
+) -> Result<(), String> {
     let path = config_file_path(&app)?;
-    save_config_to_path(&path, &config)
+    save_config_to_path(&path, &config)?;
+    state.update_config(config);
+    Ok(())
 }
 
 #[tauri::command]
@@ -529,8 +569,9 @@ pub fn watch_source_file(
 ) -> Result<SourceFileUpdatedEvent, String> {
     let src = PathBuf::from(&source_path);
     let target = PathBuf::from(&target_md_path);
-    state.watch(app, src.clone(), target.clone(), config.clone())?;
-    watcher::process_source_update(&src, &target, &config)
+    let clean_config = config.sanitized();
+    state.watch(app, src.clone(), target.clone(), clean_config.clone())?;
+    watcher::process_source_update(&src, &target, &clean_config)
 }
 
 #[tauri::command]
