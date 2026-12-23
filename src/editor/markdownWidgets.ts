@@ -16,7 +16,41 @@ interface MdastNode {
   url?: string;
   ordered?: boolean;
   start?: number | null;
+  checked?: boolean | null;
+  align?: Array<'left' | 'right' | 'center' | null> | null;
   children?: MdastNode[];
+}
+
+const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto']);
+
+/**
+ * Sanitizes Markdown link URLs, allowing http:, https:, mailto:, relative paths
+ * (/, ./, ../, #, ?), and schemeless relative URLs while blocking executable schemes
+ * such as javascript:, vbscript:, or data:.
+ */
+export function sanitizeUrl(rawUrl: string | undefined | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  // Strip ASCII control characters and whitespace to block obfuscated schemes (e.g. "java\tscript:").
+  const normalized = trimmed.replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (
+    normalized.startsWith('#') ||
+    normalized.startsWith('/') ||
+    normalized.startsWith('./') ||
+    normalized.startsWith('../') ||
+    normalized.startsWith('?')
+  ) {
+    return trimmed;
+  }
+
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(normalized);
+  if (schemeMatch) {
+    return ALLOWED_SCHEMES.has(schemeMatch[1].toLowerCase()) ? trimmed : null;
+  }
+
+  return trimmed;
 }
 
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
@@ -59,8 +93,16 @@ function renderInlineChildren(parent: HTMLElement, children: MdastNode[] = []): 
         break;
       }
       case 'link': {
+        const safeUrl = sanitizeUrl(child.url);
+        if (!safeUrl) {
+          const span = document.createElement('span');
+          span.className = 'drift-md-link-blocked';
+          renderInlineChildren(span, child.children);
+          parent.appendChild(span);
+          break;
+        }
         const a = document.createElement('a');
-        a.href = child.url ?? '#';
+        a.href = safeUrl;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
         a.className = 'drift-md-link';
@@ -159,12 +201,18 @@ function createTableElement(node: MdastNode): HTMLElement {
 
   const table = document.createElement('table');
   const rows = node.children ?? [];
+  const alignments = node.align ?? [];
   if (rows.length > 0) {
     const thead = document.createElement('thead');
     const headerTr = document.createElement('tr');
-    for (const cell of rows[0].children ?? []) {
+    const headerCells = rows[0].children ?? [];
+    for (let c = 0; c < headerCells.length; c++) {
       const th = document.createElement('th');
-      renderInlineChildren(th, cell.children);
+      const align = alignments[c];
+      if (align) {
+        th.style.textAlign = align;
+      }
+      renderInlineChildren(th, headerCells[c].children);
       headerTr.appendChild(th);
     }
     thead.appendChild(headerTr);
@@ -175,9 +223,14 @@ function createTableElement(node: MdastNode): HTMLElement {
     const tbody = document.createElement('tbody');
     for (let r = 1; r < rows.length; r++) {
       const tr = document.createElement('tr');
-      for (const cell of rows[r].children ?? []) {
+      const cells = rows[r].children ?? [];
+      for (let c = 0; c < cells.length; c++) {
         const td = document.createElement('td');
-        renderInlineChildren(td, cell.children);
+        const align = alignments[c];
+        if (align) {
+          td.style.textAlign = align;
+        }
+        renderInlineChildren(td, cells[c].children);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -213,12 +266,26 @@ function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | n
       }
       for (const item of node.children ?? []) {
         const li = document.createElement('li');
+        const isTaskItem = item.checked === true || item.checked === false;
+        let contentTarget: HTMLElement = li;
+        if (isTaskItem) {
+          li.className = 'drift-task-item';
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.disabled = true;
+          checkbox.checked = item.checked === true;
+          li.appendChild(checkbox);
+          const labelSpan = document.createElement('span');
+          labelSpan.className = 'drift-task-label';
+          li.appendChild(labelSpan);
+          contentTarget = labelSpan;
+        }
         for (const child of item.children ?? []) {
           if (child.type === 'paragraph') {
-            renderInlineChildren(li, child.children);
+            renderInlineChildren(contentTarget, child.children);
           } else {
             const sub = renderBlockNode(child, themeMode);
-            if (sub) li.appendChild(sub);
+            if (sub) contentTarget.appendChild(sub);
           }
         }
         list.appendChild(li);
@@ -309,16 +376,23 @@ export class SettledBlockWidget extends WidgetType {
     editBtn.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+    });
+    editBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       this.onUnfold(this.blockFrom);
     });
     wrapper.appendChild(editBtn);
 
     const content = renderMarkdownToDom(this.markdown, this.themeMode);
+    if (content.firstElementChild?.classList.contains('drift-code-card')) {
+      wrapper.setAttribute('data-has-code-card', 'true');
+    }
     wrapper.appendChild(content);
 
     wrapper.addEventListener('mousedown', (e) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('.drift-code-copy-btn, a')) {
+      if (target?.closest('.drift-code-copy-btn, .drift-edit-raw-pill, a')) {
         return;
       }
       e.preventDefault();

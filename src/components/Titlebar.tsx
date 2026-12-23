@@ -101,9 +101,10 @@ export const Titlebar: React.FC = () => {
         position: 'relative',
         height: 38,
         minHeight: 38,
-        display: 'flex',
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        columnGap: 8,
         background: 'var(--surface-shell)',
         borderBottom: '1px solid var(--border-subtle)',
         userSelect: 'none',
@@ -118,7 +119,12 @@ export const Titlebar: React.FC = () => {
         vAlign="center"
         gap={2}
         paddingInlineStart={2}
-        style={{ minWidth: 0 }}
+        style={{
+          minWidth: 0,
+          maxWidth: '100%',
+          overflow: 'hidden',
+          justifySelf: 'start',
+        }}
       >
         <IconButton
           label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
@@ -142,11 +148,31 @@ export const Titlebar: React.FC = () => {
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             minWidth: 0,
+            flexShrink: 1,
           }}
         >
-          <span style={{ color: 'var(--text-secondary)' }}>{folderName}</span>
-          <span style={{ color: 'var(--text-tertiary)' }}>/</span>
-          <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+          <span
+            style={{
+              color: 'var(--text-secondary)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              minWidth: 0,
+            }}
+          >
+            {folderName}
+          </span>
+          <span aria-hidden="true" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}>
+            /
+          </span>
+          <span
+            style={{
+              color: 'var(--text-primary)',
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              minWidth: 0,
+            }}
+          >
             {activeFile?.name ?? 'untitled.md'}
           </span>
         </nav>
@@ -154,6 +180,7 @@ export const Titlebar: React.FC = () => {
         {watchedSourceName ? (
           <span
             data-tauri-drag-region
+            title={`Watching ${watchedSourceName}`}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -168,7 +195,10 @@ export const Titlebar: React.FC = () => {
               fontWeight: 450,
               color: 'var(--text-secondary)',
               whiteSpace: 'nowrap',
-              flexShrink: 0,
+              minWidth: 0,
+              maxWidth: '100%',
+              overflow: 'hidden',
+              flexShrink: 2,
             }}
           >
             <span
@@ -183,21 +213,27 @@ export const Titlebar: React.FC = () => {
                 flexShrink: 0,
               }}
             />
-            Watching {watchedSourceName}
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                minWidth: 0,
+              }}
+            >
+              Watching {watchedSourceName}
+            </span>
           </span>
         ) : null}
       </Stack>
 
-      {/* Center drag-safe spacer holding absolutely centered SegmentedControl */}
+      {/* Center SegmentedControl mathematically centered by 3-column grid */}
       <Stack
         direction="horizontal"
         vAlign="center"
         hAlign="center"
         style={{
-          position: 'absolute',
-          left: '50%',
-          top: '50%',
-          transform: 'translate(-50%, -50%)',
+          justifySelf: 'center',
+          flexShrink: 0,
         }}
       >
         <SegmentedControl
@@ -213,7 +249,12 @@ export const Titlebar: React.FC = () => {
       </Stack>
 
       {/* Right cluster */}
-      <Stack direction="horizontal" vAlign="center" gap={1} style={{ flexShrink: 0 }}>
+      <Stack
+        direction="horizontal"
+        vAlign="center"
+        gap={1}
+        style={{ justifySelf: 'end', flexShrink: 0 }}
+      >
         <Tooltip content="Command palette (Ctrl+K)" placement="below" delay={400}>
           <button
             type="button"
@@ -264,6 +305,7 @@ export const Titlebar: React.FC = () => {
           >
             <IconButton
               label={pauseLocked ? 'Resume auto-format' : 'Pause auto-format'}
+              aria-pressed={pauseLocked}
               icon={
                 <Lock
                   size={14}

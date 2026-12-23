@@ -10,7 +10,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { Stack } from '@astryxdesign/core/Stack';
 import {
   MAX_SIDEBAR_WIDTH,
@@ -40,15 +42,21 @@ export const Sidebar: React.FC = () => {
   const deleteNote = useWorkspaceStore((s) => s.deleteNote);
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [creatingNote, setCreatingNote] = useState(false);
   const [newNoteName, setNewNoteName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const newInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const newNoteCancelledRef = useRef(false);
+  const renameCancelledRef = useRef(false);
+  const newNoteSubmittedRef = useRef(false);
+  const renameSubmittedRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -59,12 +67,16 @@ export const Sidebar: React.FC = () => {
 
   useEffect(() => {
     if (creatingNote) {
+      newNoteCancelledRef.current = false;
+      newNoteSubmittedRef.current = false;
       window.requestAnimationFrame(() => newInputRef.current?.focus());
     }
   }, [creatingNote]);
 
   useEffect(() => {
     if (renamingId) {
+      renameCancelledRef.current = false;
+      renameSubmittedRef.current = false;
       window.requestAnimationFrame(() => {
         renameInputRef.current?.focus();
         renameInputRef.current?.select();
@@ -115,6 +127,12 @@ export const Sidebar: React.FC = () => {
   };
 
   const submitNewNote = async () => {
+    if (newNoteCancelledRef.current) {
+      newNoteCancelledRef.current = false;
+      return;
+    }
+    if (newNoteSubmittedRef.current) return;
+    newNoteSubmittedRef.current = true;
     const trimmed = newNoteName.trim();
     setCreatingNote(false);
     setNewNoteName('');
@@ -124,12 +142,25 @@ export const Sidebar: React.FC = () => {
   };
 
   const submitRename = async (fileId: string) => {
+    if (renameCancelledRef.current) {
+      renameCancelledRef.current = false;
+      return;
+    }
+    if (renameSubmittedRef.current) return;
+    renameSubmittedRef.current = true;
     const trimmed = renameValue.trim();
     setRenamingId(null);
     setRenameValue('');
     if (trimmed) {
       await renameNote(fileId, trimmed);
     }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
+    await deleteNote(targetId);
   };
 
   const footerStatusText = watchedSourceName
@@ -146,6 +177,8 @@ export const Sidebar: React.FC = () => {
     <>
       <aside
         aria-label="Workspace files"
+        aria-hidden={!sidebarOpen ? true : undefined}
+        inert={!sidebarOpen ? true : undefined}
         className="drift-sidebar"
         data-dragging={isDragging ? 'true' : 'false'}
         style={{
@@ -154,6 +187,7 @@ export const Sidebar: React.FC = () => {
           height: '100%',
           minHeight: 0,
           opacity: sidebarOpen ? 1 : 0,
+          visibility: sidebarOpen ? 'visible' : 'hidden',
           overflow: 'hidden',
           background: 'var(--surface-shell)',
           display: 'flex',
@@ -255,6 +289,9 @@ export const Sidebar: React.FC = () => {
                   onBlur={() => void submitNewNote()}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      newNoteCancelledRef.current = true;
                       setCreatingNote(false);
                       setNewNoteName('');
                     }
@@ -299,6 +336,8 @@ export const Sidebar: React.FC = () => {
             {files.map((file) => {
               const isActive = file.id === activeFileId;
               const isHovered = hoveredId === file.id;
+              const isFocusedWithin = focusedRowId === file.id;
+              const showActions = isHovered || isFocusedWithin;
               const isRenaming = renamingId === file.id;
 
               if (isRenaming) {
@@ -319,6 +358,9 @@ export const Sidebar: React.FC = () => {
                       onBlur={() => void submitRename(file.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          renameCancelledRef.current = true;
                           setRenamingId(null);
                           setRenameValue('');
                         }
@@ -343,8 +385,15 @@ export const Sidebar: React.FC = () => {
               return (
                 <span
                   key={file.id}
+                  className="drift-file-row"
                   onMouseEnter={() => setHoveredId(file.id)}
                   onMouseLeave={() => setHoveredId(null)}
+                  onFocus={() => setFocusedRowId(file.id)}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setFocusedRowId((prev) => (prev === file.id ? null : prev));
+                    }
+                  }}
                   style={{
                     width: '100%',
                     height: 30,
@@ -352,7 +401,7 @@ export const Sidebar: React.FC = () => {
                     borderRadius: 6,
                     background: isActive
                       ? 'var(--surface-active-item)'
-                      : isHovered
+                      : showActions
                         ? 'var(--surface-hover)'
                         : 'transparent',
                     display: 'flex',
@@ -419,7 +468,7 @@ export const Sidebar: React.FC = () => {
                       {file.name}
                     </span>
 
-                    {file.linkedSource && !isHovered ? (
+                    {file.linkedSource && !showActions ? (
                       <Link2
                         size={13}
                         strokeWidth={1.65}
@@ -429,57 +478,65 @@ export const Sidebar: React.FC = () => {
                     ) : null}
                   </button>
 
-                  {isHovered ? (
-                    <Stack direction="horizontal" vAlign="center" gap={0.5} style={{ flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        aria-label={`Rename ${file.name}`}
-                        title="Rename note"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRenamingId(file.id);
-                          setRenameValue(file.name);
-                        }}
-                        style={{
-                          width: 22,
-                          height: 22,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          borderRadius: 4,
-                          background: 'transparent',
-                          color: 'var(--text-tertiary)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Pencil size={11} strokeWidth={1.75} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${file.name}`}
-                        title="Delete note"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void deleteNote(file.id);
-                        }}
-                        style={{
-                          width: 22,
-                          height: 22,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          borderRadius: 4,
-                          background: 'transparent',
-                          color: 'var(--text-tertiary)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Trash2 size={11} strokeWidth={1.75} />
-                      </button>
-                    </Stack>
-                  ) : null}
+                  <Stack
+                    direction="horizontal"
+                    vAlign="center"
+                    gap={0.5}
+                    className="drift-file-row-actions"
+                    style={{
+                      flexShrink: 0,
+                      width: showActions ? 'auto' : 0,
+                      overflow: showActions ? 'visible' : 'hidden',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-label={`Rename ${file.name}`}
+                      title="Rename note"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingId(file.id);
+                        setRenameValue(file.name);
+                      }}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        borderRadius: 4,
+                        background: 'transparent',
+                        color: 'var(--text-tertiary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Pencil size={11} strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${file.name}`}
+                      title="Delete note"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingDelete({ id: file.id, name: file.name });
+                      }}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        borderRadius: 4,
+                        background: 'transparent',
+                        color: 'var(--text-tertiary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Trash2 size={11} strokeWidth={1.75} />
+                    </button>
+                  </Stack>
                 </span>
               );
             })}
@@ -564,6 +621,65 @@ export const Sidebar: React.FC = () => {
           style={{ marginBlock: 0, height: '100%' }}
         />
       ) : null}
+
+      {/* Calm confirmation dialog before deleting a note */}
+      <Dialog
+        isOpen={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        width={380}
+        padding={0}
+        purpose="info"
+      >
+        <Layout
+          header={
+            <DialogHeader
+              title="Delete note"
+              hasDivider
+              onOpenChange={(open) => {
+                if (!open) setPendingDelete(null);
+              }}
+            />
+          }
+          content={
+            <LayoutContent padding={4}>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: 13.5,
+                  lineHeight: 1.5,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Delete{' '}
+                <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                  {pendingDelete?.name ?? 'this note'}
+                </strong>
+                ? This removes the note from your workspace.
+              </p>
+            </LayoutContent>
+          }
+          footer={
+            <LayoutFooter hasDivider padding={3}>
+              <Stack direction="horizontal" hAlign="end" vAlign="center" gap={2} width="100%">
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setPendingDelete(null)}
+                />
+                <Button
+                  label="Delete"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void confirmDelete()}
+                />
+              </Stack>
+            </LayoutFooter>
+          }
+        />
+      </Dialog>
     </>
   );
 };

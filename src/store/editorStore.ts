@@ -7,10 +7,13 @@ import {
 } from '../types/ipc';
 import type { IdlePhase, IdleSnapshot } from '../editor/idleStateMachine';
 import {
+  invokeCheckOllamaStatus,
   invokeConvertDocument,
   invokeLoadConfig,
   invokeSaveConfig,
 } from '../utils/tauriIpc';
+
+export type OllamaStatus = 'idle' | 'checking' | 'online' | 'offline';
 
 export const MIN_IDLE_TIMEOUT_SEC = 1;
 export const MAX_IDLE_TIMEOUT_SEC = 30;
@@ -47,6 +50,7 @@ export interface EditorState {
   arrowsToTables: boolean;
   ollamaUrl: string;
   ollamaModel: string;
+  ollamaStatus: OllamaStatus;
   configHydrated: boolean;
 
   // Live document & metrics
@@ -72,13 +76,14 @@ export interface EditorState {
   // Hydration & persistence helpers
   getConversionConfig: () => ConversionConfig;
   hydrateConfig: () => Promise<void>;
+  checkOllamaStatus: () => Promise<boolean>;
 
   // Persisted settings mutators
   setAutoFormatEnabled: (enabled: boolean) => void;
   togglePauseLocked: () => void;
   setPauseLocked: (locked: boolean) => void;
   setIdleTimeoutSec: (sec: number) => void;
-  setManualMode: () => void;
+  setManualMode: (manual?: boolean) => void;
   setEngineMode: (mode: EngineMode) => void;
   setStripCodeComments: (v: boolean) => void;
   setArrowsToTables: (v: boolean) => void;
@@ -104,6 +109,7 @@ export interface EditorState {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let undoBannerTimer: ReturnType<typeof setTimeout> | null = null;
 let statusNoteTimer: ReturnType<typeof setTimeout> | null = null;
+let ollamaCheckSeq = 0;
 
 function schedulePersistConfig(get: () => EditorState, immediate = false): void {
   if (saveTimer !== null) {
@@ -149,18 +155,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   idleTimeoutMs: DEFAULT_CONVERSION_CONFIG.idleTimeoutMs,
   autoFormatEnabled: DEFAULT_CONVERSION_CONFIG.autoFormatEnabled,
   pauseLocked: DEFAULT_CONVERSION_CONFIG.pauseLocked,
-  isManualMode: false,
+  isManualMode: Boolean(DEFAULT_CONVERSION_CONFIG.isManualMode),
   engineMode: DEFAULT_CONVERSION_CONFIG.engineMode,
   stripCodeComments: DEFAULT_CONVERSION_CONFIG.stripCodeComments,
   arrowsToTables: DEFAULT_CONVERSION_CONFIG.arrowsToTables,
   ollamaUrl: DEFAULT_CONVERSION_CONFIG.ollamaUrl,
   ollamaModel: DEFAULT_CONVERSION_CONFIG.ollamaModel,
+  ollamaStatus: 'idle',
   configHydrated: false,
 
   documentText: RAW_MARKDOWN_CONTENT,
-  languageHint: 'js',
+  languageHint: '',
   wordCount: countWords(RAW_MARKDOWN_CONTENT),
-  detectedLanguage: 'js',
+  detectedLanguage: null,
 
   idlePhase: 'IDLE',
   activeBlockId: null,
@@ -184,6 +191,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       idleTimeoutMs: s.idleTimeoutMs,
       autoFormatEnabled: s.autoFormatEnabled,
       pauseLocked: s.pauseLocked,
+      isManualMode: s.isManualMode,
       engineMode: s.engineMode,
       stripCodeComments: s.stripCodeComments,
       arrowsToTables: s.arrowsToTables,
@@ -202,6 +210,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       idleTimeoutMs: clampedMs,
       autoFormatEnabled: cfg.autoFormatEnabled,
       pauseLocked: cfg.pauseLocked,
+      isManualMode: Boolean(cfg.isManualMode),
       engineMode: cfg.engineMode,
       stripCodeComments: cfg.stripCodeComments,
       arrowsToTables: cfg.arrowsToTables,
@@ -209,6 +218,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ollamaModel: cfg.ollamaModel,
       configHydrated: true,
     });
+  },
+
+  checkOllamaStatus: async () => {
+    const url = get().ollamaUrl;
+    const reqId = ++ollamaCheckSeq;
+    set({ ollamaStatus: 'checking' });
+    try {
+      const online = await invokeCheckOllamaStatus(url);
+      if (reqId === ollamaCheckSeq) {
+        set({ ollamaStatus: online ? 'online' : 'offline' });
+      }
+      return online;
+    } catch {
+      if (reqId === ollamaCheckSeq) {
+        set({ ollamaStatus: 'offline' });
+      }
+      return false;
+    }
   },
 
   setAutoFormatEnabled: (enabled) => {
@@ -238,8 +265,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     schedulePersistConfig(get, false);
   },
 
-  setManualMode: () => {
-    set({ isManualMode: true });
+  setManualMode: (manual = true) => {
+    set({ isManualMode: manual });
+    schedulePersistConfig(get, true);
   },
 
   setEngineMode: (mode) => {
@@ -258,7 +286,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setOllamaUrl: (url) => {
-    set({ ollamaUrl: url });
+    set((s) => ({
+      ollamaUrl: url,
+      ollamaStatus: url === s.ollamaUrl ? s.ollamaStatus : 'idle',
+    }));
     schedulePersistConfig(get, false);
   },
 

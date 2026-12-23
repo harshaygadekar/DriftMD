@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react';
+import { AlertCircle, X } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Theme } from '@astryxdesign/core/theme';
 import { CommandPalette } from './components/CommandPalette';
@@ -25,6 +27,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function isFormInputTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable && !target.closest('.cm-editor');
+}
+
 export const App: React.FC = () => {
   const themeMode = useUiStore((s) => s.themeMode);
   const viewMode = useUiStore((s) => s.viewMode);
@@ -43,6 +52,8 @@ export const App: React.FC = () => {
   const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
   const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
   const applySourceFileUpdate = useWorkspaceStore((s) => s.applySourceFileUpdate);
+  const errorMessage = useWorkspaceStore((s) => s.errorMessage);
+  const clearError = useWorkspaceStore((s) => s.clearError);
 
   const prevWidthRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -97,26 +108,33 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
       const key = e.key.toLowerCase();
+      const overlayOpen = commandPaletteOpen || settingsOpen;
 
       if (key === 'k' && !e.shiftKey) {
+        if (settingsOpen) return;
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
         return;
       }
 
-      if (key === 'o' && !e.shiftKey) {
+      if (key === ',' && !e.shiftKey) {
+        if (commandPaletteOpen) return;
         e.preventDefault();
-        void openFolderDialog();
+        setSettingsOpen(!settingsOpen);
         return;
       }
 
-      if (key === ',' && !e.shiftKey) {
+      // Do not leak workspace/mode/format shortcuts through open overlays or form inputs.
+      if (overlayOpen || isFormInputTarget(e.target)) return;
+
+      if (key === 'o' && !e.shiftKey) {
         e.preventDefault();
-        setSettingsOpen(!settingsOpen);
+        void openFolderDialog();
         return;
       }
 
@@ -196,6 +214,49 @@ export const App: React.FC = () => {
         </Stack>
 
         <StatusBar />
+
+        {errorMessage ? (
+          <aside
+            role="alert"
+            aria-live="assertive"
+            style={{
+              position: 'fixed',
+              right: 14,
+              bottom: 38,
+              maxWidth: 'min(420px, calc(100vw - 28px))',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 10px 8px 12px',
+              borderRadius: 8,
+              background: 'var(--surface-popover)',
+              border: '1px solid var(--border-strong)',
+              borderLeft: '3px solid var(--state-danger)',
+              boxShadow: 'var(--shadow-popover)',
+              color: 'var(--text-primary)',
+              fontSize: 12.5,
+              lineHeight: 1.4,
+              zIndex: 'var(--z-tooltip)',
+            }}
+          >
+            <AlertCircle
+              size={15}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              style={{ color: 'var(--state-danger)', flexShrink: 0 }}
+            />
+            <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
+              {errorMessage}
+            </span>
+            <Button
+              label="Dismiss"
+              variant="ghost"
+              size="sm"
+              icon={<X size={13} strokeWidth={1.75} />}
+              onClick={clearError}
+            />
+          </aside>
+        ) : null}
 
         <CommandPalette />
         <SettingsDrawer />

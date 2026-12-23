@@ -8,6 +8,7 @@ export interface ConversionConfig {
   idleTimeoutMs: number;          // 1000..30000
   autoFormatEnabled: boolean;
   pauseLocked: boolean;
+  isManualMode?: boolean;
   engineMode: EngineMode;
   stripCodeComments: boolean;
   arrowsToTables: boolean;
@@ -19,6 +20,7 @@ export const DEFAULT_CONVERSION_CONFIG: ConversionConfig = {
   idleTimeoutMs: 5000,
   autoFormatEnabled: true,
   pauseLocked: false,
+  isManualMode: false,
   engineMode: "local_instant",
   stripCodeComments: true,
   arrowsToTables: true,

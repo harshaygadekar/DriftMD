@@ -1,16 +1,20 @@
 import React, { useEffect, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { ThemeMode } from '../theme/driftTheme';
+import { useEditorStore } from '../store/editorStore';
 import {
+  buildSyntaxHighlightExtension,
   createDriftExtensions,
   driftExternalSyncAnnotation,
+  highlightCompartment,
   setThemeModeEffect,
 } from './driftExtension';
 import { findBlocks } from './idleStateMachine';
 
 interface DriftCodeMirrorProps {
   mode: 'flow' | 'raw';
+  fileId?: string | null;
   value: string;
   themeMode: ThemeMode;
   onChange: (nextValue: string) => void;
@@ -18,6 +22,7 @@ interface DriftCodeMirrorProps {
 
 export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
   mode,
+  fileId = null,
   value,
   themeMode,
   onChange,
@@ -26,25 +31,37 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const themeModeRef = useRef(themeMode);
+  themeModeRef.current = themeMode;
+  const prevFileIdRef = useRef<string | null>(fileId);
 
   useEffect(() => {
     const parent = containerRef.current;
     if (!parent) return;
 
+    const didSwitchFile = prevFileIdRef.current !== fileId;
+    prevFileIdRef.current = fileId;
+    if (didSwitchFile) {
+      useEditorStore.getState().dismissUndoBanner();
+    }
+
+    const docText = valueRef.current;
     // Place initial cursor inside the last block (active raw block) in Flow mode so
     // settled Markdown renders above and the active raw block sits recessed below on load.
-    const blocks = findBlocks(value);
+    const blocks = findBlocks(docText);
     const initialAnchor =
       mode === 'flow' && blocks.length > 0
         ? blocks[blocks.length - 1].to
         : 0;
 
     const state = EditorState.create({
-      doc: value,
+      doc: docText,
       selection: { anchor: initialAnchor },
       extensions: createDriftExtensions({
         mode,
-        initialTheme: themeMode,
+        initialTheme: themeModeRef.current,
         onDocChange: (next) => onChangeRef.current(next),
         getView: () => viewRef.current,
       }),
@@ -57,11 +74,11 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
       view.destroy();
       viewRef.current = null;
     };
-    // Recreate cleanly only when switching between Flow and Raw editor modes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+    // Recreate cleanly when switching between Flow/Raw modes or between notes so
+    // CM6 undo history, idle state machine, and settled block state never leak across files.
+  }, [mode, fileId]);
 
-  // Sync external document updates (e.g., mode switch or file load) without breaking undo history.
+  // Sync external document updates (e.g., watcher sync or async file load) without leaking into undo history.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -69,18 +86,23 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
     if (current !== value) {
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
-        annotations: [driftExternalSyncAnnotation.of(true)],
+        annotations: [
+          driftExternalSyncAnnotation.of(true),
+          Transaction.addToHistory.of(false),
+        ],
       });
     }
   }, [value]);
 
-  // Propagate Dark Stone / Warm Stone Paper theme swaps into settled widgets & Shiki code cards.
+  // Propagate Dark Stone / Warm Stone Paper theme swaps into syntax highlighting & settled Shiki cards.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || mode !== 'flow') return;
-    view.dispatch({
-      effects: [setThemeModeEffect.of(themeMode)],
-    });
+    if (!view) return;
+    const effects = [
+      highlightCompartment.reconfigure(buildSyntaxHighlightExtension(themeMode)),
+      ...(mode === 'flow' ? [setThemeModeEffect.of(themeMode)] : []),
+    ];
+    view.dispatch({ effects });
   }, [themeMode, mode]);
 
   return (

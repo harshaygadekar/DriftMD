@@ -15,10 +15,10 @@ const DELAY_PRESETS: ReadonlyArray<{ label: string; value: number | 'manual' }> 
 ];
 
 interface RhythmPopoverProps {
-  children: React.ReactElement;
+  anchorRef: React.RefObject<HTMLButtonElement | null>;
 }
 
-export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ children }) => {
+export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ anchorRef }) => {
   const rhythmPopoverOpen = useUiStore((s) => s.rhythmPopoverOpen);
   const setRhythmPopoverOpen = useUiStore((s) => s.setRhythmPopoverOpen);
   const autoFormatEnabled = useEditorStore((s) => s.autoFormatEnabled);
@@ -48,6 +48,7 @@ export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ children }) => {
       style={{
         width: 288,
         padding: 14,
+        marginBottom: 8,
         borderRadius: 10,
         background: 'var(--surface-popover)',
         border: '1px solid var(--border-strong)',
@@ -311,6 +312,7 @@ export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ children }) => {
 
   return (
     <Popover
+      anchorRef={anchorRef as React.RefObject<HTMLElement>}
       content={popoverBody}
       placement="above"
       alignment="start"
@@ -322,8 +324,6 @@ export const RhythmPopover: React.FC<RhythmPopoverProps> = ({ children }) => {
       hasCloseButton={false}
       hasLightDismiss
       hasEscapeDismiss
-    >
-      {children}
-    </Popover>
+    />
   );
 };

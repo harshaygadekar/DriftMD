@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
-import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import { Drawer } from '@astryxdesign/core/Drawer';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import {
   SegmentedControl,
@@ -59,10 +61,20 @@ export const SettingsDrawer: React.FC = () => {
   const setOllamaUrl = useEditorStore((s) => s.setOllamaUrl);
   const ollamaModel = useEditorStore((s) => s.ollamaModel);
   const setOllamaModel = useEditorStore((s) => s.setOllamaModel);
+  const ollamaStatus = useEditorStore((s) => s.ollamaStatus);
+  const checkOllamaStatus = useEditorStore((s) => s.checkOllamaStatus);
   const stripCodeComments = useEditorStore((s) => s.stripCodeComments);
   const setStripCodeComments = useEditorStore((s) => s.setStripCodeComments);
   const arrowsToTables = useEditorStore((s) => s.arrowsToTables);
   const setArrowsToTables = useEditorStore((s) => s.setArrowsToTables);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const timer = window.setTimeout(() => {
+      void checkOllamaStatus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [settingsOpen, ollamaUrl, checkOllamaStatus]);
 
   const idleTimeoutSec = idleTimeoutMs / 1000;
 
@@ -74,6 +86,22 @@ export const SettingsDrawer: React.FC = () => {
 
   const hasCustomLayout =
     sidebarWidth !== DEFAULT_SIDEBAR_WIDTH || splitRatio !== DEFAULT_SPLIT_RATIO;
+
+  const ollamaStatusLabel =
+    ollamaStatus === 'online'
+      ? 'Ollama online'
+      : ollamaStatus === 'offline'
+        ? 'Ollama offline — falling back to Local Instant'
+        : ollamaStatus === 'checking'
+          ? 'Checking Ollama status…'
+          : 'Ollama status not checked';
+
+  const ollamaStatusDotColor =
+    ollamaStatus === 'online'
+      ? 'var(--accent-sage)'
+      : ollamaStatus === 'offline'
+        ? 'var(--state-paused)'
+        : 'var(--text-tertiary)';
 
   return (
     <Drawer
@@ -88,16 +116,56 @@ export const SettingsDrawer: React.FC = () => {
       <Layout
         height="fill"
         header={
-          <DrawerHeader
-            title="Settings"
-            subtitle="Local-first preferences and auto-format rhythm"
-            hasDivider
-            onOpenChange={setSettingsOpen}
-          />
+          <header
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '16px 14px 14px 20px',
+              borderBottom: '1px solid var(--border-subtle)',
+              background: 'var(--surface-popover)',
+              flexShrink: 0,
+            }}
+          >
+            <Stack direction="vertical" gap={1} style={{ minWidth: 0 }}>
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: 16,
+                  fontWeight: 600,
+                  lineHeight: 1.3,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Settings
+              </h2>
+              <span
+                style={{
+                  fontSize: 12.5,
+                  lineHeight: 1.4,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Local-first preferences and auto-format rhythm
+              </span>
+            </Stack>
+            <IconButton
+              label="Close settings"
+              icon={<X size={15} strokeWidth={1.75} />}
+              variant="ghost"
+              size="sm"
+              onClick={() => setSettingsOpen(false)}
+            />
+          </header>
         }
         content={
           <LayoutContent padding={4} isScrollable>
-            <Stack direction="vertical" gap={5} style={{ color: 'var(--text-primary)' }}>
+            <Stack
+              direction="vertical"
+              gap={5}
+              style={{ color: 'var(--text-primary)', paddingBottom: 16 }}
+            >
               {/* 1. Appearance & Workspace Layout */}
               <Stack direction="vertical" gap={3}>
                 <span
@@ -357,6 +425,55 @@ export const SettingsDrawer: React.FC = () => {
                     Ollama is unreachable.
                   </span>
                 )}
+
+                <Stack
+                  direction="horizontal"
+                  hAlign="between"
+                  vAlign="center"
+                  gap={2}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 6,
+                    background: 'var(--surface-hover)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <Stack
+                    direction="horizontal"
+                    vAlign="center"
+                    gap={2}
+                    style={{ minWidth: 0, flex: 1 }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: ollamaStatusDotColor,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      style={{
+                        fontSize: 11.5,
+                        color: 'var(--text-secondary)',
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {ollamaStatusLabel}
+                    </span>
+                  </Stack>
+                  <Button
+                    label="Check status"
+                    variant="secondary"
+                    size="sm"
+                    isLoading={ollamaStatus === 'checking'}
+                    onClick={() => void checkOllamaStatus()}
+                  />
+                </Stack>
               </Stack>
 
               <span

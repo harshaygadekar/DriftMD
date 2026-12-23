@@ -73,8 +73,33 @@ export interface UiState {
   setSettlingRemainingSec: (n: number) => void;
 }
 
+const THEME_STORAGE_KEY = 'driftmd:theme-mode';
+
+function readPersistedThemeMode(): ThemeMode {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return 'dark';
+    }
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === 'light' || stored === 'dark' ? stored : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function persistThemeMode(mode: ThemeMode): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 export const useUiStore = create<UiState>((set) => ({
-  themeMode: 'dark',
+  themeMode: readPersistedThemeMode(),
   sidebarOpen: true,
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   splitRatio: DEFAULT_SPLIT_RATIO,
@@ -99,10 +124,15 @@ export const useUiStore = create<UiState>((set) => ({
   settlingRemainingSec: 2,
 
   toggleTheme: () =>
-    set((state) => ({
-      themeMode: state.themeMode === 'dark' ? 'light' : 'dark',
-    })),
-  setThemeMode: (mode) => set({ themeMode: mode }),
+    set((state) => {
+      const next: ThemeMode = state.themeMode === 'dark' ? 'light' : 'dark';
+      persistThemeMode(next);
+      return { themeMode: next };
+    }),
+  setThemeMode: (mode) => {
+    persistThemeMode(mode);
+    set({ themeMode: mode });
+  },
   toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setSidebarWidth: (width) =>

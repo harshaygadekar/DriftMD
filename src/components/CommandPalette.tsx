@@ -62,6 +62,7 @@ export const CommandPalette: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   const items = useMemo<PaletteItem[]>(() => {
     const fileItems: PaletteItem[] = files.map((file) => ({
@@ -209,6 +210,12 @@ export const CommandPalette: React.FC = () => {
     }
   }, [filtered.length, selectedIndex]);
 
+  useEffect(() => {
+    if (!commandPaletteOpen) return;
+    const selectedEl = itemRefs.current.get(selectedIndex);
+    selectedEl?.scrollIntoView({ block: 'nearest' });
+  }, [commandPaletteOpen, selectedIndex, filtered.length]);
+
   const runItem = (item: PaletteItem) => {
     item.run();
     setCommandPaletteOpen(false);
@@ -244,9 +251,11 @@ export const CommandPalette: React.FC = () => {
     <Dialog
       isOpen={commandPaletteOpen}
       onOpenChange={setCommandPaletteOpen}
+      aria-label="Command palette"
+      className="drift-command-palette-dialog"
       width={520}
-      position={{ top: '16vh' }}
       padding={0}
+      style={{ top: '16vh', bottom: 'auto' }}
       purpose="info"
     >
       <section
@@ -319,6 +328,7 @@ export const CommandPalette: React.FC = () => {
 
         <nav
           aria-label="Command results"
+          role="listbox"
           style={{
             maxHeight: 340,
             minHeight: 0,
@@ -348,6 +358,8 @@ export const CommandPalette: React.FC = () => {
               return (
                 <section
                   key={groupName}
+                  role="group"
+                  aria-label={groupName}
                   style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
                 >
                   <span
@@ -367,7 +379,16 @@ export const CommandPalette: React.FC = () => {
                     return (
                       <button
                         key={item.id}
+                        ref={(el) => {
+                          if (el) {
+                            itemRefs.current.set(currentIndex, el);
+                          } else {
+                            itemRefs.current.delete(currentIndex);
+                          }
+                        }}
                         type="button"
+                        role="option"
+                        aria-selected={isSelected}
                         onMouseEnter={() => setSelectedIndex(currentIndex)}
                         onClick={() => runItem(item)}
                         style={{

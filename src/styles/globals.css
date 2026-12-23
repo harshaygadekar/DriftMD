@@ -222,6 +222,28 @@
     transition: none;
   }
 
+  /* Sidebar file row hover/focus-within action reveal (remains keyboard-reachable) */
+  .drift-file-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-calm);
+  }
+
+  .drift-file-row:hover .drift-file-row-actions,
+  .drift-file-row:focus-within .drift-file-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .drift-file-row-actions button:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
   /* Interactive draggable resize handle (sidebar edge & split divider) */
   .drift-resize-handle {
     position: relative;
@@ -300,6 +322,17 @@
     overflow: hidden !important;
   }
 
+  /* Astryx Dialog position={{ top }} sets margin: 0 and inline offsets to auto,
+     pinning CommandPalette to x=0. Restore horizontal centering. */
+  .astryx-dialog.drift-command-palette-dialog,
+  .astryx-dialog:has(section[aria-label="Command palette"]) {
+    inset-inline-start: 0 !important;
+    inset-inline-end: 0 !important;
+    margin-inline: auto !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+  }
+
   .astryx-dialog::backdrop {
     background: var(--surface-scrim);
     backdrop-filter: blur(2px);
@@ -315,6 +348,39 @@
   .astryx-drawer::backdrop {
     background: var(--surface-scrim);
     backdrop-filter: blur(2px);
+  }
+
+  /* Counteract negative block margins in Astryx DrawerHeader when Drawer uses padding={0} */
+  .astryx-drawer .astryx-layout-header {
+    padding: 16px 16px 14px !important;
+  }
+
+  .astryx-drawer .astryx-layout-header > div {
+    padding: 0 !important;
+  }
+
+  .astryx-drawer .astryx-drawer-header {
+    margin-block: 0 !important;
+    align-items: flex-start !important;
+  }
+
+  .astryx-drawer .astryx-drawer-header-title-block {
+    margin-block: 0 !important;
+    gap: 4px !important;
+  }
+
+  .astryx-drawer .astryx-drawer-header-end-content {
+    margin-block: 0 !important;
+  }
+
+  /* RhythmPopover renders its own bordered/shadowed surface inside Astryx Popover */
+  .astryx-popover {
+    background: transparent !important;
+    border: none !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    z-index: var(--z-popover) !important;
   }
 
   /* Borderless inputs inside framed surfaces (raw editor & palette search) */
@@ -366,7 +432,36 @@
     color: var(--text-primary);
   }
 
+  .drift-prose h4 {
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    margin: 18px 0 6px;
+    color: var(--text-primary);
+  }
+
+  .drift-prose h5 {
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    margin: 16px 0 6px;
+    color: var(--text-secondary);
+  }
+
+  .drift-prose h6 {
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    margin: 14px 0 6px;
+    color: var(--text-secondary);
+  }
+
   .drift-prose p {
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--text-primary);
     margin: 0 0 14px;
   }
 
@@ -376,13 +471,70 @@
     padding-left: 22px;
   }
 
+  .drift-prose ul {
+    list-style-type: disc;
+  }
+
+  .drift-prose ul ul {
+    list-style-type: circle;
+  }
+
+  .drift-prose ul ul ul {
+    list-style-type: square;
+  }
+
+  .drift-prose ol {
+    list-style-type: decimal;
+  }
+
   .drift-prose li {
+    display: list-item;
     margin: 4px 0;
+  }
+
+  .drift-prose li.drift-task-item,
+  .drift-prose li:has(> input[type="checkbox"]) {
+    list-style: none;
+    margin-left: -18px;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .drift-prose li.drift-task-item > input[type="checkbox"],
+  .drift-prose li > input[type="checkbox"] {
+    accent-color: var(--accent-sage);
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    flex-shrink: 0;
+    transform: translateY(2px);
+    cursor: default;
+  }
+
+  .drift-prose .drift-task-label {
+    flex: 1;
+    min-width: 0;
   }
 
   .drift-prose strong {
     font-weight: 600;
     color: var(--text-primary);
+  }
+
+  .drift-prose em {
+    font-style: italic;
+  }
+
+  .drift-prose del {
+    text-decoration: line-through;
+    color: var(--text-secondary);
+  }
+
+  .drift-prose hr {
+    border: none;
+    border-top: 1px solid var(--border-subtle);
+    margin: 22px 0;
   }
 
   /* Calibrated inline code pill (zero horizontal margin so punctuation sits naturally) */
@@ -470,52 +622,6 @@
 
   .drift-table-wrap tbody tr:last-child td {
     border-bottom: none;
-  }
-
-  /* Active unconverted raw typing block */
-  .drift-raw-block {
-    position: relative;
-    background: var(--surface-raw-block);
-    border: 1px solid var(--border-active-raw);
-    border-radius: 8px;
-    padding: 14px 18px;
-    font-family: var(--font-mono);
-    font-size: 13.5px;
-    line-height: 1.65;
-    font-variant-ligatures: contextual;
-    color: var(--text-primary);
-    transition: border-color 140ms var(--ease-calm);
-  }
-
-  .drift-raw-block:focus-within {
-    border-color: var(--accent-sage-border);
-  }
-
-  /* 2px vertical sage settling hairline along left gutter */
-  .drift-settling-hairline {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    border-radius: 2px;
-    background: var(--accent-sage);
-    transform-origin: top;
-    transform: scaleY(var(--settle-progress, 0));
-    pointer-events: none;
-  }
-
-  .drift-settling-hairline--animating {
-    animation-name: drift-settle-scale;
-    animation-timing-function: linear;
-    animation-fill-mode: forwards;
-  }
-
-  .drift-settle-label {
-    font-size: 11px;
-    color: var(--text-tertiary);
-    font-variant-numeric: tabular-nums;
-    transition: opacity 180ms var(--ease-calm);
   }
 
   .drift-settle-wash {
@@ -617,6 +723,14 @@
     transition: opacity 180ms var(--ease-calm);
   }
 
+  /* Never underline headings in Raw mode or active Flow editing lines */
+  .drift-cm-host--raw .cm-line,
+  .drift-cm-host--raw .cm-line span,
+  .drift-cm-host--flow .drift-cm-active-line,
+  .drift-cm-host--flow .drift-cm-active-line span {
+    text-decoration: none !important;
+  }
+
   /* Inline settled Markdown block widgets */
   .drift-settled-block {
     position: relative;
@@ -625,11 +739,12 @@
     margin: 4px 0;
   }
 
-  .drift-settled-article > :first-child {
+  /* Preserve calibrated heading top margins (h2: 28px, h3: 20px) per design.md §3.2 */
+  .drift-settled-article > :first-child:not(h2, h3, h4, h5, h6) {
     margin-top: 0;
   }
 
-  .drift-settled-article > :last-child {
+  .drift-settled-article > :last-child:not(h1, h2, h3, h4, h5, h6) {
     margin-bottom: 0;
   }
 
@@ -651,6 +766,13 @@
     font-size: 11px;
     font-weight: 500;
     cursor: pointer;
+  }
+
+  /* Keep Edit Raw cleanly left of the code card Copy/Copied button so neither overlaps */
+  .drift-settled-block[data-has-code-card="true"] .drift-edit-raw-pill,
+  .drift-settled-block:has(.drift-code-card) .drift-edit-raw-pill {
+    top: 9px;
+    right: 94px;
   }
 
   .drift-settled-block:hover .drift-edit-raw-pill,
@@ -714,15 +836,6 @@
   }
 }
 
-@keyframes drift-settle-scale {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-
 @keyframes drift-sage-wash {
   from {
     background-color: var(--accent-sage-soft);
@@ -733,19 +846,19 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .drift-sidebar {
-    transition: none;
-  }
-
-  .drift-settling-hairline--animating {
-    animation: none;
+  .drift-sidebar,
+  .drift-file-row-actions,
+  .drift-resize-handle,
+  .drift-resize-handle::after,
+  .drift-win-btn,
+  .drift-palette-search,
+  .drift-edit-raw-pill,
+  .drift-code-copy-btn,
+  .drift-cm-settle-label {
+    transition-duration: 0.01ms !important;
   }
 
   .drift-settle-wash {
     animation: none;
-  }
-
-  .drift-settle-label {
-    transition: opacity 80ms linear;
   }
 }

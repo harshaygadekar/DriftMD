@@ -1,5 +1,6 @@
 import {
   Annotation,
+  Compartment,
   EditorState,
   Prec,
   RangeSetBuilder,
@@ -24,7 +25,11 @@ import {
   undo,
 } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import {
+  HighlightStyle,
+  defaultHighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import type { ThemeMode } from '../theme/driftTheme';
 import { useEditorStore } from '../store/editorStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
@@ -43,6 +48,7 @@ import {
 import { SettledBlockWidget } from './markdownWidgets';
 
 export const driftAutoFormatAnnotation = Annotation.define<boolean>();
+export const driftFormatUndoAnnotation = Annotation.define<boolean>();
 export const driftExternalSyncAnnotation = Annotation.define<boolean>();
 
 export const setThemeModeEffect = StateEffect.define<ThemeMode>();
@@ -51,6 +57,176 @@ export const setSettledBlockEffect = StateEffect.define<{
   justSettled: boolean;
 }>();
 export const clearJustSettledEffect = StateEffect.define<null>();
+
+export const highlightCompartment = new Compartment();
+
+interface SyntaxPalette {
+  meta: string;
+  link: string;
+  heading: string;
+  keyword: string;
+  atom: string;
+  literal: string;
+  string: string;
+  regexp: string;
+  definitionVar: string;
+  localVar: string;
+  typeClass: string;
+  specialVar: string;
+  definitionProp: string;
+  comment: string;
+  invalid: string;
+}
+
+// Calibrated to design.md §2.2 with WCAG AA >= 4.5:1 contrast on both canvas and raw-block surfaces.
+const DARK_STONE_SYNTAX: SyntaxPalette = {
+  meta: '#9E9B93',
+  link: '#6EA89E',
+  heading: '#ECEAE4',
+  keyword: '#B898C9',
+  atom: '#7FB3A8',
+  literal: '#A9B88C',
+  string: '#C8A878',
+  regexp: '#D48A78',
+  definitionVar: '#7FB3A8',
+  localVar: '#ECEAE4',
+  typeClass: '#7FB3A8',
+  specialVar: '#7FB3A8',
+  definitionProp: '#7FB3A8',
+  comment: '#8E8B82',
+  invalid: '#E07F78',
+};
+
+const WARM_STONE_SYNTAX: SyntaxPalette = {
+  meta: '#6E6A62',
+  link: '#2F6F65',
+  heading: '#1F1E1B',
+  keyword: '#7D4E96',
+  atom: '#2F6F65',
+  literal: '#4E6333',
+  string: '#7C5926',
+  regexp: '#9C4835',
+  definitionVar: '#2F6F65',
+  localVar: '#1F1E1B',
+  typeClass: '#2F6F65',
+  specialVar: '#2F6F65',
+  definitionProp: '#2F6F65',
+  comment: '#6E6A62',
+  invalid: '#A63F38',
+};
+
+function buildStoneHighlightStyle(palette: SyntaxPalette): HighlightStyle {
+  type Spec = (typeof defaultHighlightStyle.specs)[number];
+  const specs: Spec[] = defaultHighlightStyle.specs.map((spec) => {
+    const key = Array.isArray(spec.tag)
+      ? spec.tag.map((t) => String(t)).join(',')
+      : String(spec.tag);
+
+    switch (key) {
+      case 'meta':
+        return { tag: spec.tag, color: palette.meta };
+      case 'link':
+        return { tag: spec.tag, color: palette.link, textDecoration: 'underline' };
+      case 'heading':
+        return {
+          tag: spec.tag,
+          color: palette.heading,
+          fontWeight: '600',
+          textDecoration: 'none',
+        };
+      case 'emphasis':
+        return { tag: spec.tag, fontStyle: 'italic' };
+      case 'strong':
+        return { tag: spec.tag, fontWeight: '600' };
+      case 'strikethrough':
+        return { tag: spec.tag, textDecoration: 'line-through' };
+      case 'keyword':
+        return { tag: spec.tag, color: palette.keyword };
+      case 'atom,bool,url,contentSeparator,labelName':
+        return { tag: spec.tag, color: palette.atom };
+      case 'literal,inserted':
+        return { tag: spec.tag, color: palette.literal };
+      case 'string,deleted':
+        return { tag: spec.tag, color: palette.string };
+      case 'regexp,escape,special(string)':
+        return { tag: spec.tag, color: palette.regexp };
+      case 'definition(variableName)':
+        return { tag: spec.tag, color: palette.definitionVar };
+      case 'local(variableName)':
+        return { tag: spec.tag, color: palette.localVar };
+      case 'typeName,namespace':
+      case 'className':
+        return { tag: spec.tag, color: palette.typeClass };
+      case 'special(variableName),macroName':
+        return { tag: spec.tag, color: palette.specialVar };
+      case 'definition(propertyName)':
+        return { tag: spec.tag, color: palette.definitionProp };
+      case 'comment':
+        return { tag: spec.tag, color: palette.comment, fontStyle: 'italic' };
+      case 'invalid':
+        return { tag: spec.tag, color: palette.invalid };
+      default:
+        return spec;
+    }
+  });
+  return HighlightStyle.define(specs);
+}
+
+const darkStoneHighlightStyle = buildStoneHighlightStyle(DARK_STONE_SYNTAX);
+const warmStoneHighlightStyle = buildStoneHighlightStyle(WARM_STONE_SYNTAX);
+
+export function buildSyntaxHighlightExtension(themeMode: ThemeMode): Extension {
+  return syntaxHighlighting(
+    themeMode === 'dark' ? darkStoneHighlightStyle : warmStoneHighlightStyle,
+  );
+}
+
+interface FormatUndoRecord {
+  from: number;
+  to: number;
+  rawText: string;
+  formattedText: string;
+  isLatestEdit: boolean;
+}
+
+function mapFormatUndoThroughUpdate(
+  record: FormatUndoRecord | null,
+  update: ViewUpdate,
+): FormatUndoRecord | null {
+  if (!record) return null;
+  let current: FormatUndoRecord | null = record;
+  for (const tr of update.transactions) {
+    if (tr.annotation(driftExternalSyncAnnotation)) {
+      return null;
+    }
+    if (tr.annotation(driftFormatUndoAnnotation) || tr.annotation(driftAutoFormatAnnotation)) {
+      continue;
+    }
+    if (tr.docChanged && current) {
+      // Right-leaning start and left-leaning end keep insertions at either boundary outside the range.
+      const prev: FormatUndoRecord = current;
+      const nextFrom: number = tr.changes.mapPos(prev.from, 1);
+      const nextTo: number = tr.changes.mapPos(prev.to, -1);
+      current = {
+        ...prev,
+        from: Math.min(nextFrom, nextTo),
+        to: Math.max(nextFrom, nextTo),
+        isLatestEdit: false,
+      };
+    }
+  }
+  return current;
+}
+
+const EMPTY_IDLE_SNAPSHOT: IdleSnapshot = {
+  phase: 'IDLE',
+  activeBlockId: null,
+  dirtyBlockId: null,
+  showCountdown: false,
+  progress: 0,
+  remainingMs: 0,
+  shouldConvert: false,
+};
 
 interface FlowDecorationState {
   themeMode: ThemeMode;
@@ -236,7 +412,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
   const extensions: Extension[] = [
     history({ minDepth: 200 }),
     markdown(),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    highlightCompartment.of(buildSyntaxHighlightExtension(opts.initialTheme)),
     baseEditorTheme,
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
@@ -253,44 +429,119 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     const rawActionsPlugin = ViewPlugin.fromClass(
       class {
         private readonly view: EditorView;
+        private docVersion = 0;
+        private destroyed = false;
+        private lastFormatUndo: FormatUndoRecord | null = null;
+
         constructor(view: EditorView) {
           this.view = view;
           useEditorStore.getState().registerEditorActions({
-            undoFormat: () => undo(this.view),
+            undoFormat: () => this.performFormatUndo(),
             forceConvert: () => {
               void this.formatEntireDocument();
             },
             formatDocument: () => this.formatEntireDocument(),
           });
         }
-        async formatEntireDocument(): Promise<void> {
-          const store = useEditorStore.getState();
-          const current = this.view.state.doc.toString();
-          if (!current.trim()) return;
-          const res = await invokeConvertDocument(
-            current,
-            store.getConversionConfig(),
-            store.languageHint,
-          );
-          if (res.fallbackNote) {
-            store.showStatusNote(res.fallbackNote);
+
+        update(update: ViewUpdate) {
+          if (update.docChanged) {
+            this.docVersion += 1;
           }
-          if (res.detectedLanguage) {
-            store.setDetectedLanguage(res.detectedLanguage);
-          }
-          if (res.changed && res.markdown !== current) {
+          this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+        }
+
+        performFormatUndo(): boolean {
+          const rec = this.lastFormatUndo;
+          if (!rec) return false;
+
+          let ok = false;
+          if (rec.isLatestEdit) {
+            ok = undo(this.view);
+          } else {
+            const docLen = this.view.state.doc.length;
+            const safeFrom = Math.max(0, Math.min(rec.from, docLen));
+            const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
             this.view.dispatch({
-              changes: { from: 0, to: current.length, insert: res.markdown },
+              changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
+              selection: { anchor: safeFrom + rec.rawText.length },
               annotations: [
-                driftAutoFormatAnnotation.of(true),
+                driftFormatUndoAnnotation.of(true),
                 isolateHistory.of('full'),
                 Transaction.addToHistory.of(true),
               ],
             });
-            store.showUndoBanner(1);
+            ok = true;
+          }
+
+          if (ok) {
+            this.lastFormatUndo = null;
+            useEditorStore.getState().dismissUndoBanner();
+            this.view.focus();
+          }
+          return ok;
+        }
+
+        async formatEntireDocument(): Promise<void> {
+          const capturedVersion = this.docVersion;
+          const store = useEditorStore.getState();
+          const current = this.view.state.doc.toString();
+          if (!current.trim()) return;
+          try {
+            const res = await invokeConvertDocument(
+              current,
+              store.getConversionConfig(),
+              store.languageHint,
+            );
+            if (this.destroyed || this.docVersion !== capturedVersion) {
+              return;
+            }
+            if (res.fallbackNote) {
+              store.showStatusNote(res.fallbackNote);
+            }
+            if (res.detectedLanguage) {
+              store.setDetectedLanguage(res.detectedLanguage);
+            }
+            if (res.changed && res.markdown !== current) {
+              this.view.dispatch({
+                changes: { from: 0, to: current.length, insert: res.markdown },
+                selection: {
+                  anchor: Math.min(res.markdown.length, this.view.state.selection.main.head),
+                },
+                annotations: [
+                  driftAutoFormatAnnotation.of(true),
+                  isolateHistory.of('full'),
+                  Transaction.addToHistory.of(true),
+                ],
+              });
+              this.lastFormatUndo = {
+                from: 0,
+                to: res.markdown.length,
+                rawText: current,
+                formattedText: res.markdown,
+                isLatestEdit: true,
+              };
+              store.showUndoBanner(1);
+
+              const ws = useWorkspaceStore.getState();
+              const activeFile = ws.getActiveFile();
+              if (ws.rootPath && activeFile) {
+                void invokeRecordHistorySnapshot(ws.rootPath, {
+                  blockId: 'document',
+                  filePath: activeFile.path,
+                  beforeRaw: current,
+                  afterMarkdown: res.markdown,
+                  timestampMs: Date.now(),
+                });
+              }
+            }
+          } catch {
+            // Ignore transient conversion errors cleanly.
           }
         }
+
         destroy() {
+          this.destroyed = true;
           useEditorStore.getState().registerEditorActions(null);
         }
       },
@@ -315,7 +566,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     private washTimer: number | null = null;
     private unsubStore: () => void;
     private docVersion = 0;
-    private lastWasAutoFormat = false;
+    private lastFormatUndo: FormatUndoRecord | null = null;
+    private lastPushedSnapKey: string | null = null;
     private destroyed = false;
 
     constructor(view: EditorView) {
@@ -361,7 +613,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             },
             performance.now(),
           );
-          useEditorStore.getState().setIdleSnapshot(snap);
+          this.pushIdleSnapshot(snap);
           this.syncOverlay(snap);
           if (!this.machine.isAutoBlocked() && snap.dirtyBlockId) {
             this.ensureTicking();
@@ -376,6 +628,19 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       });
     }
 
+    private pushIdleSnapshot(snap: IdleSnapshot, force = false) {
+      const remainingSec = snap.showCountdown
+        ? Math.max(1, Math.ceil(snap.remainingMs / 1000))
+        : 0;
+      const progressBucket = snap.showCountdown ? Math.round(snap.progress * 20) : 0;
+      const key = `${snap.phase}|${snap.activeBlockId ?? ''}|${snap.showCountdown ? 1 : 0}|${remainingSec}|${progressBucket}`;
+      if (!force && this.lastPushedSnapKey === key) {
+        return;
+      }
+      this.lastPushedSnapKey = key;
+      useEditorStore.getState().setIdleSnapshot(snap);
+    }
+
     update(update: ViewUpdate) {
       const isExternal = update.transactions.some((tr) =>
         tr.annotation(driftExternalSyncAnnotation),
@@ -383,12 +648,24 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const isAutoFormat = update.transactions.some((tr) =>
         tr.annotation(driftAutoFormatAnnotation),
       );
+      const isFormatUndo = update.transactions.some((tr) =>
+        tr.annotation(driftFormatUndoAnnotation),
+      );
 
       if (update.docChanged) {
         this.docVersion += 1;
       }
 
-      if (isExternal || isAutoFormat) {
+      this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+
+      if (isExternal) {
+        const snap = this.machine.onFormatUndo(null);
+        this.pushIdleSnapshot(snap, true);
+        this.hideOverlay();
+        return;
+      }
+
+      if (isAutoFormat || isFormatUndo) {
         this.hideOverlay();
         return;
       }
@@ -399,16 +676,15 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const activeBlock = findBlockAtPos(docText, head);
 
       if (update.docChanged) {
-        this.lastWasAutoFormat = false;
         const snap = this.machine.onEdit(activeBlock?.id ?? null, now);
-        useEditorStore.getState().setIdleSnapshot(snap);
+        this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
         if (activeBlock) {
           this.ensureTicking();
         }
       } else if (update.selectionSet) {
         const snap = this.machine.onSelectionChange(activeBlock?.id ?? null, now);
-        useEditorStore.getState().setIdleSnapshot(snap);
+        this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
       } else if (update.geometryChanged && this.overlayEl.style.display !== 'none') {
         this.positionOverlay(activeBlock);
@@ -416,13 +692,35 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     }
 
     public performFormatUndo(): boolean {
-      const ok = undo(this.view);
+      const rec = this.lastFormatUndo;
+      if (!rec) return false;
+
+      let ok = false;
+      if (rec.isLatestEdit) {
+        ok = undo(this.view);
+      } else {
+        const docLen = this.view.state.doc.length;
+        const safeFrom = Math.max(0, Math.min(rec.from, docLen));
+        const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
+        this.view.dispatch({
+          changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
+          selection: { anchor: safeFrom + rec.rawText.length },
+          annotations: [
+            driftFormatUndoAnnotation.of(true),
+            isolateHistory.of('full'),
+            Transaction.addToHistory.of(true),
+          ],
+          effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+        });
+        ok = true;
+      }
+
       if (ok) {
-        this.lastWasAutoFormat = false;
+        this.lastFormatUndo = null;
         const docText = this.view.state.doc.toString();
         const block = findBlockAtPos(docText, this.view.state.selection.main.head);
         const snap = this.machine.onFormatUndo(block?.id ?? null);
-        useEditorStore.getState().setIdleSnapshot(snap);
+        this.pushIdleSnapshot(snap, true);
         useEditorStore.getState().dismissUndoBanner();
         this.hideOverlay();
         this.view.focus();
@@ -431,7 +729,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     }
 
     public isLastEditAutoFormat(): boolean {
-      return this.lastWasAutoFormat;
+      return Boolean(this.lastFormatUndo?.isLatestEdit);
     }
 
     public performForceConvert(): void {
@@ -439,7 +737,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const activeBlock = findBlockAtPos(docText, this.view.state.selection.main.head);
       if (!activeBlock) return;
       const snap = this.machine.forceConvert(activeBlock.id);
-      useEditorStore.getState().setIdleSnapshot(snap);
+      this.pushIdleSnapshot(snap, true);
       if (snap.shouldConvert) {
         void this.runConversion(activeBlock);
       }
@@ -481,9 +779,15 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             ],
           });
 
-          this.lastWasAutoFormat = true;
+          this.lastFormatUndo = {
+            from: 0,
+            to: res.markdown.length,
+            rawText: rawDoc,
+            formattedText: res.markdown,
+            isLatestEdit: true,
+          };
           const settledSnap = this.machine.onConversionComplete();
-          store.setIdleSnapshot(settledSnap);
+          this.pushIdleSnapshot(settledSnap, true);
           store.showUndoBanner(1);
 
           const ws = useWorkspaceStore.getState();
@@ -511,7 +815,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
         const now = performance.now();
         const snap = this.machine.tick(now);
-        useEditorStore.getState().setIdleSnapshot(snap);
+        this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
 
         if (snap.shouldConvert) {
@@ -590,9 +894,15 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             ],
           });
 
-          this.lastWasAutoFormat = true;
+          this.lastFormatUndo = {
+            from: targetBlock.from,
+            to: targetBlock.from + res.markdown.length,
+            rawText: targetBlock.text,
+            formattedText: res.markdown,
+            isLatestEdit: true,
+          };
           const settledSnap = this.machine.onConversionComplete();
-          useEditorStore.getState().setIdleSnapshot(settledSnap);
+          this.pushIdleSnapshot(settledSnap, true);
           useEditorStore.getState().showUndoBanner(1);
 
           const ws = useWorkspaceStore.getState();
@@ -624,7 +934,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             ],
           });
           const settledSnap = this.machine.onConversionComplete();
-          useEditorStore.getState().setIdleSnapshot(settledSnap);
+          this.pushIdleSnapshot(settledSnap, true);
         }
       } catch {
         this.machine.onConversionCancelled();
@@ -700,6 +1010,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       if (pluginInstance === this) {
         pluginInstance = null;
         useEditorStore.getState().registerEditorActions(null);
+        useEditorStore.getState().setIdleSnapshot(EMPTY_IDLE_SNAPSHOT);
       }
     }
   }

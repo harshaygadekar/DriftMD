@@ -306,7 +306,49 @@ export const SplitWatchView: React.FC = () => {
           >
             <Link2 size={18} strokeWidth={1.5} style={{ color: 'var(--text-tertiary)' }} />
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              Link a `.js`, `.ts`, or `.py` file to watch live edits from VS Code.
+              Link a{' '}
+              <code
+                className="drift-mono"
+                style={{
+                  fontSize: '0.87em',
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: 'var(--surface-inline-code)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                .js
+              </code>
+              ,{' '}
+              <code
+                className="drift-mono"
+                style={{
+                  fontSize: '0.87em',
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: 'var(--surface-inline-code)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                .ts
+              </code>
+              , or{' '}
+              <code
+                className="drift-mono"
+                style={{
+                  fontSize: '0.87em',
+                  padding: '1px 5px',
+                  borderRadius: 4,
+                  background: 'var(--surface-inline-code)',
+                  border: '1px solid var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                .py
+              </code>{' '}
+              file to watch live edits from VS Code.
             </span>
             {sourceFiles.length > 0 ? (
               <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>

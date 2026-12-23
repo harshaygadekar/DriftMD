@@ -30,6 +30,8 @@ pub struct ConversionConfig {
     pub idle_timeout_ms: u64,
     pub auto_format_enabled: bool,
     pub pause_locked: bool,
+    #[serde(default)]
+    pub is_manual_mode: Option<bool>,
     pub engine_mode: EngineMode,
     pub strip_code_comments: bool,
     pub arrows_to_tables: bool,
@@ -43,6 +45,7 @@ impl Default for ConversionConfig {
             idle_timeout_ms: 5_000,
             auto_format_enabled: true,
             pause_locked: false,
+            is_manual_mode: Some(false),
             engine_mode: EngineMode::LocalInstant,
             strip_code_comments: true,
             arrows_to_tables: true,

@@ -33,13 +33,18 @@ export async function invokeConvertBlock(
     return {
       blockId: req.blockId,
       markdown: req.rawText,
-      detectedLanguage: req.languageHint ?? null,
+      detectedLanguage: req.languageHint || null,
       rulesApplied: [],
       durationMs: 0,
       changed: false,
     };
   }
-  return invokeTauri<ConvertBlockResponse>('convert_block', { req });
+  return invokeTauri<ConvertBlockResponse>('convert_block', {
+    req: {
+      ...req,
+      languageHint: req.languageHint || undefined,
+    },
+  });
 }
 
 export async function invokeConvertDocument(
@@ -51,7 +56,7 @@ export async function invokeConvertDocument(
     return {
       blockId: 'document',
       markdown: rawText,
-      detectedLanguage: languageHint ?? null,
+      detectedLanguage: languageHint || null,
       rulesApplied: [],
       durationMs: 0,
       changed: false,
@@ -60,7 +65,7 @@ export async function invokeConvertDocument(
   return invokeTauri<ConvertBlockResponse>('convert_document', {
     rawText,
     config,
-    languageHint: languageHint ?? null,
+    languageHint: languageHint || null,
   });
 }
 
@@ -99,13 +104,22 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   return typeof selected === 'string' ? selected : null;
 }
 
+const DESKTOP_RUNTIME_ERROR =
+  'Workspace disk operations require the desktop runtime.';
+
 export async function invokeOpenWorkspaceFolder(
   path: string,
 ): Promise<WorkspaceTree> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_RUNTIME_ERROR);
+  }
   return invokeTauri<WorkspaceTree>('open_workspace_folder', { path });
 }
 
 export async function invokeReadFile(path: string): Promise<FilePayload> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_RUNTIME_ERROR);
+  }
   return invokeTauri<FilePayload>('read_file', { path });
 }
 
@@ -121,6 +135,9 @@ export async function invokeCreateNote(
   folderPath: string,
   name: string,
 ): Promise<WorkspaceFile> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_RUNTIME_ERROR);
+  }
   return invokeTauri<WorkspaceFile>('create_note', { folderPath, name });
 }
 
@@ -129,6 +146,9 @@ export async function invokeRenameOrDeleteNote(
   action: 'rename' | 'delete',
   newName?: string,
 ): Promise<WorkspaceFile | null> {
+  if (!isTauriRuntime()) {
+    throw new Error(DESKTOP_RUNTIME_ERROR);
+  }
   return invokeTauri<WorkspaceFile | null>('rename_or_delete_note', {
     path,
     action,

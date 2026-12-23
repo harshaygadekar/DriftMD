@@ -48,14 +48,45 @@ const INITIAL_DEMO_CONTENTS: Record<string, string> = {
     '# Array & Object Transforms\n\nCombine `.filter()`, `.map()`, and `.reduce()` for composable pipelines.\n',
 };
 
-function inferLangHintFromName(name?: string): string {
-  if (!name) return 'js';
-  const ext = name.split('.').pop()?.toLowerCase();
-  if (ext === 'ts' || ext === 'tsx') return 'ts';
-  if (ext === 'py') return 'py';
-  if (ext === 'sql') return 'sql';
-  if (ext === 'sh' || ext === 'bash') return 'bash';
-  return 'js';
+function inferLangHintFromName(name?: string): string | null {
+  if (!name) return null;
+  const dotIndex = name.lastIndexOf('.');
+  if (dotIndex === -1) return null;
+  const ext = name.slice(dotIndex + 1).toLowerCase();
+  switch (ext) {
+    case 'js':
+    case 'jsx':
+    case 'mjs':
+    case 'cjs':
+      return 'js';
+    case 'ts':
+    case 'tsx':
+      return 'ts';
+    case 'py':
+      return 'py';
+    case 'rs':
+      return 'rs';
+    case 'sql':
+      return 'sql';
+    case 'sh':
+    case 'bash':
+      return 'bash';
+    case 'json':
+      return 'json';
+    case 'html':
+      return 'html';
+    case 'css':
+      return 'css';
+    default:
+      return null;
+  }
+}
+
+function syncEditorLanguage(sourceName?: string | null): void {
+  const lang = inferLangHintFromName(sourceName ?? undefined);
+  const editor = useEditorStore.getState();
+  editor.setLanguageHint(lang ?? '');
+  editor.setDetectedLanguage(lang);
 }
 
 export interface WorkspaceState {
@@ -160,6 +191,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         await get().selectFile(firstFile.id);
       } else {
         useEditorStore.getState().setDocumentText('');
+        syncEditorLanguage(null);
       }
     } catch (err) {
       set({
@@ -192,9 +224,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           : '',
       });
       useEditorStore.getState().setDocumentText(nextContent);
-      useEditorStore
-        .getState()
-        .setLanguageHint(inferLangHintFromName(target.linkedSource));
+      syncEditorLanguage(target.linkedSource);
       return;
     }
 
@@ -206,9 +236,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         errorMessage: null,
       });
       useEditorStore.getState().setDocumentText(payload.content);
-      useEditorStore
-        .getState()
-        .setLanguageHint(inferLangHintFromName(target.linkedSource));
+      syncEditorLanguage(target.linkedSource);
 
       // Auto-start companion watcher if a matched source file exists (e.g. patterns.js <-> patterns.md).
       if (target.linkedSourcePath) {
@@ -235,6 +263,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
 
     if (state.isDemoWorkspace || !state.rootPath) {
+      cancelPendingAutoSave();
+      const prevId = state.activeFileId;
+      if (prevId) {
+        demoBuffers[prevId] = useEditorStore.getState().documentText;
+      }
       const filename = trimmed.toLowerCase().endsWith('.md')
         ? trimmed
         : `${trimmed}.md`;
@@ -251,11 +284,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set((s) => ({
         files: [...s.files, newFile],
         activeFileId: id,
+        saveStatus: 'saved',
         watchedSourceName: null,
         watchedSourcePath: null,
         watchedSourceContent: '',
       }));
       useEditorStore.getState().setDocumentText(initial);
+      syncEditorLanguage(null);
       return;
     }
 
@@ -304,21 +339,36 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         trimmed,
       );
       if (!updated) return;
+      const wasActive = state.activeFileId === fileId;
       set((s) => ({
         files: s.files
           .map((f) =>
             f.id === fileId
               ? {
                   ...updated,
-                  linkedSource: f.linkedSource,
-                  linkedSourcePath: f.linkedSourcePath,
+                  linkedSource: updated.linkedSource,
+                  linkedSourcePath: updated.linkedSourcePath,
                 }
               : f,
           )
           .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
-        activeFileId: s.activeFileId === fileId ? updated.id : s.activeFileId,
+        activeFileId: wasActive ? updated.id : s.activeFileId,
         errorMessage: null,
       }));
+
+      if (wasActive) {
+        if (updated.linkedSourcePath) {
+          await get().linkSourceFile(updated.linkedSourcePath);
+        } else {
+          await invokeStopWatching();
+          set({
+            watchedSourceName: null,
+            watchedSourcePath: null,
+            watchedSourceContent: '',
+          });
+          syncEditorLanguage(null);
+        }
+      }
     } catch (err) {
       set({
         errorMessage:
@@ -331,6 +381,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     const target = state.files.find((f) => f.id === fileId);
     if (!target) return;
+
+    const wasActive = state.activeFileId === fileId;
+    if (wasActive) {
+      cancelPendingAutoSave();
+    }
 
     if (!state.isDemoWorkspace) {
       try {
@@ -345,7 +400,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     const remaining = state.files.filter((f) => f.id !== fileId);
-    const wasActive = state.activeFileId === fileId;
     set({
       files: remaining,
       activeFileId: wasActive ? (remaining[0]?.id ?? '') : state.activeFileId,
@@ -357,7 +411,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         await get().selectFile(remaining[0].id);
       } else {
         await invokeStopWatching();
+        set({
+          watchedSourceName: null,
+          watchedSourcePath: null,
+          watchedSourceContent: '',
+        });
         useEditorStore.getState().setDocumentText('');
+        syncEditorLanguage(null);
       }
     }
   },
@@ -379,6 +439,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             : f,
         ),
       }));
+      syncEditorLanguage(null);
       return;
     }
 
@@ -396,9 +457,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       ),
     }));
 
-    useEditorStore
-      .getState()
-      .setLanguageHint(inferLangHintFromName(sourceName));
+    syncEditorLanguage(sourceName);
 
     if (state.isDemoWorkspace || !isTauriRuntime()) {
       set({ watchedSourceContent: RAW_JS_SOURCE_LINES.join('\n') });
@@ -480,6 +539,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       payload.convertedMarkdown.trim().length > 0 &&
       payload.targetMdPath.toLowerCase() === active.path.toLowerCase()
     ) {
+      if (useEditorStore.getState().pauseLocked) {
+        useEditorStore
+          .getState()
+          .showStatusNote(
+            `Auto-sync paused for ${state.watchedSourceName ?? 'source'}`,
+          );
+        return;
+      }
       useEditorStore.getState().setDocumentText(payload.convertedMarkdown);
       get().scheduleAutoSave(payload.convertedMarkdown);
       useEditorStore
@@ -490,3 +557,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   clearError: () => set({ errorMessage: null }),
 }));
+
+// Seed editor language metadata from the initial demo file (patterns.md <-> patterns.js).
+syncEditorLanguage(INITIAL_DEMO_FILES[0]?.linkedSource);
