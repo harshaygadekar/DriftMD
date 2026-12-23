@@ -34,10 +34,29 @@ export const GRACE_SILENCE_MS = 1000;
 export const MIN_IDLE_TIMEOUT_MS = 1000;
 export const MAX_IDLE_TIMEOUT_MS = 30000;
 
+function parseOpeningFence(line: string): { char: '`' | '~'; length: number } | null {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const marker = match[1];
+  const info = match[2];
+  const char = marker[0] as '`' | '~';
+  // Per CommonMark, backtick fence info strings cannot contain backticks
+  // (avoids treating single-line code like ```foo``` as an open fence).
+  if (char === '`' && info.includes('`')) return null;
+  return { char, length: marker.length };
+}
+
+function isClosingFence(line: string, fenceChar: '`' | '~', minLength: number): boolean {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+  if (!match) return false;
+  const marker = match[1];
+  return marker[0] === fenceChar && marker.length >= minLength;
+}
+
 /**
  * Splits a Markdown/raw document into blank-line-delimited logical blocks while
- * respecting fenced code blocks (` ``` ... ``` `) so blank lines inside code fences
- * never fragment a code block.
+ * respecting CommonMark fenced code blocks (`` ``` ``, 4+ backticks, and `~~~`
+ * tilde fences) so blank lines and nested shorter fences never fragment a block.
  */
 export function findBlocks(doc: string): DocumentBlock[] {
   if (doc.length === 0) return [];
@@ -46,7 +65,8 @@ export function findBlocks(doc: string): DocumentBlock[] {
   const lines = doc.split('\n');
 
   let offset = 0;
-  let inFence = false;
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
   let blockStart: number | null = null;
   let blockEnd = 0;
 
@@ -56,21 +76,29 @@ export function findBlocks(doc: string): DocumentBlock[] {
     const lineEnd = offset + line.length;
     const trimmed = line.trim();
 
-    if (trimmed.startsWith('```')) {
-      inFence = !inFence;
+    if (fenceChar === null) {
+      const opening = parseOpeningFence(line);
+      if (opening) {
+        fenceChar = opening.char;
+        fenceLen = opening.length;
+      }
+    } else if (isClosingFence(line, fenceChar, fenceLen)) {
+      fenceChar = null;
+      fenceLen = 0;
     }
 
-    const isBlank = !inFence && trimmed.length === 0;
+    const isBlank = fenceChar === null && trimmed.length === 0;
 
     if (isBlank) {
       if (blockStart !== null) {
         const idx = blocks.length;
+        const safeEnd = Math.min(doc.length, Math.max(blockStart, blockEnd));
         blocks.push({
           id: `block-${idx}`,
           index: idx,
           from: blockStart,
-          to: blockEnd,
-          text: doc.slice(blockStart, blockEnd),
+          to: safeEnd,
+          text: doc.slice(blockStart, safeEnd),
         });
         blockStart = null;
       }
@@ -84,14 +112,16 @@ export function findBlocks(doc: string): DocumentBlock[] {
     offset = lineEnd + 1; // +1 for '\n'
   }
 
+  // Close any trailing block (including an unclosed fence) cleanly at EOF.
   if (blockStart !== null) {
     const idx = blocks.length;
+    const safeEnd = Math.min(doc.length, Math.max(blockStart, blockEnd));
     blocks.push({
       id: `block-${idx}`,
       index: idx,
       from: blockStart,
-      to: blockEnd,
-      text: doc.slice(blockStart, blockEnd),
+      to: safeEnd,
+      text: doc.slice(blockStart, safeEnd),
     });
   }
 

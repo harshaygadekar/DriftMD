@@ -72,6 +72,7 @@ export interface EditorState {
 
   // Imperative bridge to active CodeMirror view
   editorActions: EditorActionsBridge | null;
+  aiPolishRequestId: number;
 
   // Hydration & persistence helpers
   getConversionConfig: () => ConversionConfig;
@@ -103,6 +104,7 @@ export interface EditorState {
   registerEditorActions: (actions: EditorActionsBridge | null) => void;
   triggerUndoFormat: () => boolean;
   triggerForceConvert: () => void;
+  triggerAiPolish: () => void;
   triggerFormatDocument: () => Promise<void>;
 }
 
@@ -184,6 +186,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   statusNote: null,
 
   editorActions: null,
+  aiPolishRequestId: 0,
 
   getConversionConfig: () => {
     const s = get();
@@ -395,6 +398,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   triggerForceConvert: () => {
     get().editorActions?.forceConvert();
+  },
+
+  triggerAiPolish: () => {
+    set((s) => ({ aiPolishRequestId: s.aiPolishRequestId + 1 }));
   },
 
   triggerFormatDocument: async () => {

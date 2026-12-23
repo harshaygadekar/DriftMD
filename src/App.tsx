@@ -39,6 +39,7 @@ export const App: React.FC = () => {
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const isWindowMaximized = useUiStore((s) => s.isWindowMaximized);
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
@@ -50,6 +51,7 @@ export const App: React.FC = () => {
   const undoBannerVisible = useEditorStore((s) => s.undoBanner.visible);
   const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
   const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
+  const triggerAiPolish = useEditorStore((s) => s.triggerAiPolish);
   const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
   const applySourceFileUpdate = useWorkspaceStore((s) => s.applySourceFileUpdate);
   const errorMessage = useWorkspaceStore((s) => s.errorMessage);
@@ -132,6 +134,12 @@ export const App: React.FC = () => {
       // Do not leak workspace/mode/format shortcuts through open overlays or form inputs.
       if (overlayOpen || isFormInputTarget(e.target)) return;
 
+      if (key === 'b' && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebar();
+        return;
+      }
+
       if (key === 'o' && !e.shiftKey) {
         e.preventDefault();
         void openFolderDialog();
@@ -141,6 +149,12 @@ export const App: React.FC = () => {
       if (key === 'p' && e.shiftKey) {
         e.preventDefault();
         togglePauseLocked();
+        return;
+      }
+
+      if (key === 'a' && e.shiftKey) {
+        e.preventDefault();
+        triggerAiPolish();
         return;
       }
 
@@ -184,6 +198,8 @@ export const App: React.FC = () => {
     setSettingsOpen,
     setViewMode,
     togglePauseLocked,
+    toggleSidebar,
+    triggerAiPolish,
     triggerForceConvert,
     triggerUndoFormat,
     undoBannerVisible,

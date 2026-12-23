@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Unlink } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
 import { renderMarkdownToDom } from '../editor/markdownWidgets';
+import {
+  getCachedHighlightedHtml,
+  highlightCodeToHtml,
+} from '../editor/shikiHighlighter';
 import { useEditorStore } from '../store/editorStore';
 import {
   MAX_SPLIT_RATIO,
@@ -10,6 +14,86 @@ import {
 } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import type { ThemeMode } from '../theme/driftTheme';
+import { invokeConvertDocument } from '../utils/tauriIpc';
+
+function inferSourceLang(filename: string | null): string | undefined {
+  if (!filename) return undefined;
+  const dot = filename.lastIndexOf('.');
+  if (dot < 0) return undefined;
+  return filename.slice(dot + 1).toLowerCase() || undefined;
+}
+
+interface ShikiSourcePaneProps {
+  code: string;
+  filename: string | null;
+  themeMode: ThemeMode;
+}
+
+const ShikiSourcePane: React.FC<ShikiSourcePaneProps> = ({
+  code,
+  filename,
+  themeMode,
+}) => {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const lang = inferSourceLang(filename);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const applyHtml = (html: string) => {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, 'text/html');
+      const pre = doc.body.querySelector('pre');
+      if (pre) {
+        host.replaceChildren(pre);
+      }
+    };
+
+    const cached = getCachedHighlightedHtml(code, lang, themeMode);
+    if (cached) {
+      applyHtml(cached);
+      return;
+    }
+
+    // Immediate plain <pre class="shiki"> fallback before Shiki resolves
+    const pre = document.createElement('pre');
+    pre.className = 'shiki';
+    const codeEl = document.createElement('code');
+    const lines = code.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      const lineSpan = document.createElement('span');
+      lineSpan.className = 'line';
+      lineSpan.textContent = line || ' ';
+      codeEl.appendChild(lineSpan);
+    }
+    pre.appendChild(codeEl);
+    host.replaceChildren(pre);
+
+    let cancelled = false;
+    void highlightCodeToHtml(code, lang, themeMode).then((html) => {
+      if (cancelled || !html) return;
+      applyHtml(html);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, lang, themeMode]);
+
+  return (
+    <span
+      ref={hostRef}
+      className="drift-split-shiki"
+      style={{
+        display: 'block',
+        flex: 1,
+        minWidth: 0,
+        padding: '16px 18px 64px 0',
+      }}
+    />
+  );
+};
 
 interface LivePreviewPaneProps {
   markdown: string;
@@ -51,20 +135,57 @@ export const SplitWatchView: React.FC = () => {
   const watchedSourcePath = useWorkspaceStore((s) => s.watchedSourcePath);
   const watchedSourceContent = useWorkspaceStore((s) => s.watchedSourceContent);
   const linkSourceFile = useWorkspaceStore((s) => s.linkSourceFile);
+  const updateWatchedSourceContent = useWorkspaceStore((s) => s.updateWatchedSourceContent);
 
   const [isSplitDragging, setIsSplitDragging] = useState(false);
+  const [isEditingSource, setIsEditingSource] = useState(false);
 
   const splitContainerRef = useRef<HTMLElement | null>(null);
   const splitCleanupRef = useRef<(() => void) | null>(null);
+  const editTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editSeqRef = useRef(0);
 
   const activeFile = files.find((f) => f.id === activeFileId) ?? files[0] ?? null;
 
   useEffect(() => {
+    setIsEditingSource(false);
+  }, [watchedSourcePath]);
+
+  useEffect(() => {
     return () => {
       splitCleanupRef.current?.();
+      if (editTimerRef.current !== null) {
+        clearTimeout(editTimerRef.current);
+      }
       document.body.removeAttribute('data-resizing');
     };
   }, []);
+
+  const handleSourceEdit = (nextContent: string) => {
+    updateWatchedSourceContent(nextContent);
+    if (editTimerRef.current !== null) {
+      clearTimeout(editTimerRef.current);
+    }
+    const seq = ++editSeqRef.current;
+    const langHint = inferSourceLang(watchedSourceName);
+
+    editTimerRef.current = setTimeout(() => {
+      editTimerRef.current = null;
+      const editorState = useEditorStore.getState();
+      if (editorState.pauseLocked) return;
+      void invokeConvertDocument(
+        nextContent,
+        editorState.getConversionConfig(),
+        langHint,
+      ).then((res) => {
+        if (seq !== editSeqRef.current) return;
+        if (useEditorStore.getState().pauseLocked) return;
+        if (res.changed) {
+          useEditorStore.getState().setDocumentText(res.markdown);
+        }
+      });
+    }, 250);
+  };
 
   const handleSplitPointerDown = (e: React.PointerEvent<HTMLHRElement>) => {
     if (e.button !== 0) return;
@@ -118,8 +239,9 @@ export const SplitWatchView: React.FC = () => {
         ? `Settling in ${Math.max(1, Math.ceil(settlingRemainingMs / 1000))}s…`
         : 'Synced';
 
-  const sourceLines = watchedSourceContent
-    ? watchedSourceContent.replace(/\r\n/g, '\n').split('\n')
+  const sourceText = watchedSourceContent ?? '';
+  const sourceLines = watchedSourceContent !== null
+    ? sourceText.replace(/\r\n/g, '\n').split('\n')
     : [];
 
   return (
@@ -221,6 +343,18 @@ export const SplitWatchView: React.FC = () => {
               </select>
             ) : null}
 
+            {watchedSourceName ? (
+              <button
+                type="button"
+                className="drift-split-mode-toggle"
+                aria-pressed={isEditingSource}
+                aria-label={isEditingSource ? 'Finish editing source file' : 'Edit source file'}
+                onClick={() => setIsEditingSource((prev) => !prev)}
+              >
+                {isEditingSource ? 'Done' : 'Edit'}
+              </button>
+            ) : null}
+
             {watchedSourcePath ? (
               <button
                 type="button"
@@ -253,48 +387,48 @@ export const SplitWatchView: React.FC = () => {
           </Stack>
         </Stack>
 
-        {sourceLines.length > 0 ? (
-          <pre
-            className="drift-mono"
-            style={{
-              flex: 1,
-              minHeight: 0,
-              minWidth: 0,
-              margin: 0,
-              padding: '20px 18px 80px',
-              overflow: 'auto',
-              fontSize: 13,
-              lineHeight: 1.65,
-              color: 'var(--text-primary)',
-              background: 'var(--surface-shell)',
-            }}
-          >
-            {sourceLines.map((line, index) => (
-              <span
-                key={index}
-                style={{
-                  display: 'flex',
-                  gap: 16,
-                  minHeight: '1.65em',
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="drift-tabular"
-                  style={{
-                    width: 24,
-                    textAlign: 'right',
-                    color: 'var(--text-tertiary)',
-                    userSelect: 'none',
-                    flexShrink: 0,
-                  }}
-                >
-                  {index + 1}
+        {watchedSourceName && (sourceLines.length > 0 || isEditingSource) ? (
+          <section className="drift-split-source-wrap" aria-label="Source code">
+            <span
+              aria-hidden="true"
+              className="drift-tabular"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                width: 44,
+                padding: '16px 12px 64px 10px',
+                textAlign: 'right',
+                color: 'var(--text-tertiary)',
+                userSelect: 'none',
+                flexShrink: 0,
+                lineHeight: 1.6,
+              }}
+            >
+              {Array.from({ length: Math.max(sourceLines.length, 1) }, (_, idx) => (
+                <span key={idx} style={{ minHeight: '1.6em' }}>
+                  {idx + 1}
                 </span>
-                <span style={{ whiteSpace: 'pre' }}>{line || ' '}</span>
-              </span>
-            ))}
-          </pre>
+              ))}
+            </span>
+
+            {isEditingSource ? (
+              <textarea
+                aria-label="Edit linked source file"
+                className="drift-split-source-textarea"
+                spellCheck={false}
+                rows={Math.max(sourceLines.length, 12)}
+                value={sourceText}
+                onChange={(e) => handleSourceEdit(e.target.value)}
+                style={{ padding: '16px 18px 64px 0' }}
+              />
+            ) : (
+              <ShikiSourcePane
+                code={sourceText}
+                filename={watchedSourceName}
+                themeMode={themeMode}
+              />
+            )}
+          </section>
         ) : (
           <Stack
             direction="vertical"

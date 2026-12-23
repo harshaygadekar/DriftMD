@@ -1,12 +1,8 @@
 import { create } from 'zustand';
-import { ACTIVE_RAW_BLOCK_TEXT } from '../data/patternsPlaceholder';
 import type { ThemeMode } from '../theme/driftTheme';
 
 export type ViewMode = 'flow' | 'split' | 'raw';
-export type EngineMode = 'local_instant' | 'local_ollama';
 
-export const MIN_IDLE_TIMEOUT_SEC = 1;
-export const MAX_IDLE_TIMEOUT_SEC = 30;
 export const SPLIT_AUTO_COLLAPSE_WIDTH = 1360;
 
 export const DEFAULT_SIDEBAR_WIDTH = 230;
@@ -24,23 +20,9 @@ export interface UiState {
   splitRatio: number;
   isWindowMaximized: boolean;
   viewMode: ViewMode;
-  activeFileId: string;
   rhythmPopoverOpen: boolean;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
-  autoFormatEnabled: boolean;
-  pauseLocked: boolean;
-  idleTimeoutSec: number;
-  isManualMode: boolean;
-  engineMode: EngineMode;
-  ollamaUrl: string;
-  ollamaModel: string;
-  stripCodeComments: boolean;
-  arrowsToTables: boolean;
-  undoChipVisible: boolean;
-  undoCount: number;
-  activeRawText: string;
-  settlingRemainingSec: number;
 
   toggleTheme: () => void;
   setThemeMode: (mode: ThemeMode) => void;
@@ -52,25 +34,10 @@ export interface UiState {
   resetSplitRatio: () => void;
   setIsWindowMaximized: (maximized: boolean) => void;
   setViewMode: (mode: ViewMode, viewportWidth?: number) => void;
-  setActiveFileId: (id: string) => void;
   setRhythmPopoverOpen: (open: boolean) => void;
   toggleRhythmPopover: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
-  setAutoFormatEnabled: (enabled: boolean) => void;
-  togglePauseLocked: () => void;
-  setPauseLocked: (locked: boolean) => void;
-  setIdleTimeoutSec: (sec: number) => void;
-  setManualMode: () => void;
-  setEngineMode: (mode: EngineMode) => void;
-  setOllamaUrl: (url: string) => void;
-  setOllamaModel: (model: string) => void;
-  setStripCodeComments: (v: boolean) => void;
-  setArrowsToTables: (v: boolean) => void;
-  dismissUndoChip: () => void;
-  triggerFormatUndo: () => void;
-  setActiveRawText: (text: string) => void;
-  setSettlingRemainingSec: (n: number) => void;
 }
 
 const THEME_STORAGE_KEY = 'driftmd:theme-mode';
@@ -105,23 +72,9 @@ export const useUiStore = create<UiState>((set) => ({
   splitRatio: DEFAULT_SPLIT_RATIO,
   isWindowMaximized: false,
   viewMode: 'flow',
-  activeFileId: 'patterns',
   rhythmPopoverOpen: false,
   commandPaletteOpen: false,
   settingsOpen: false,
-  autoFormatEnabled: true,
-  pauseLocked: false,
-  idleTimeoutSec: 5,
-  isManualMode: false,
-  engineMode: 'local_instant',
-  ollamaUrl: 'http://localhost:11434',
-  ollamaModel: 'qwen2.5:3b',
-  stripCodeComments: true,
-  arrowsToTables: true,
-  undoChipVisible: true,
-  undoCount: 0,
-  activeRawText: ACTIVE_RAW_BLOCK_TEXT,
-  settlingRemainingSec: 2,
 
   toggleTheme: () =>
     set((state) => {
@@ -161,32 +114,9 @@ export const useUiStore = create<UiState>((set) => ({
           ? false
           : state.sidebarOpen,
     })),
-  setActiveFileId: (id) => set({ activeFileId: id }),
   setRhythmPopoverOpen: (open) => set({ rhythmPopoverOpen: open }),
   toggleRhythmPopover: () =>
     set((state) => ({ rhythmPopoverOpen: !state.rhythmPopoverOpen })),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
-  setAutoFormatEnabled: (enabled) => set({ autoFormatEnabled: enabled }),
-  togglePauseLocked: () => set((state) => ({ pauseLocked: !state.pauseLocked })),
-  setPauseLocked: (locked) => set({ pauseLocked: locked }),
-  setIdleTimeoutSec: (sec) =>
-    set({
-      idleTimeoutSec: Math.min(MAX_IDLE_TIMEOUT_SEC, Math.max(MIN_IDLE_TIMEOUT_SEC, sec)),
-      isManualMode: false,
-    }),
-  setManualMode: () => set({ isManualMode: true }),
-  setEngineMode: (mode) => set({ engineMode: mode }),
-  setOllamaUrl: (url) => set({ ollamaUrl: url }),
-  setOllamaModel: (model) => set({ ollamaModel: model }),
-  setStripCodeComments: (v) => set({ stripCodeComments: v }),
-  setArrowsToTables: (v) => set({ arrowsToTables: v }),
-  dismissUndoChip: () => set({ undoChipVisible: false }),
-  triggerFormatUndo: () =>
-    set((state) => ({
-      undoChipVisible: false,
-      undoCount: state.undoCount + 1,
-    })),
-  setActiveRawText: (text) => set({ activeRawText: text }),
-  setSettlingRemainingSec: (n) => set({ settlingRemainingSec: n }),
 }));

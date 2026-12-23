@@ -351,6 +351,7 @@ export const Titlebar: React.FC = () => {
             type="button"
             className="drift-win-btn"
             aria-label="Minimize window"
+            title="Minimize window"
             onClick={() => void minimizeWindow()}
           >
             <Minus size={14} strokeWidth={1.5} />
@@ -360,6 +361,7 @@ export const Titlebar: React.FC = () => {
             type="button"
             className="drift-win-btn"
             aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
+            title={isMaximized ? 'Restore window' : 'Maximize window'}
             onClick={handleToggleMaximize}
           >
             {isMaximized ? (
@@ -373,6 +375,7 @@ export const Titlebar: React.FC = () => {
             type="button"
             className="drift-win-btn drift-win-btn--close"
             aria-label="Close window"
+            title="Close window"
             onClick={() => void closeWindow()}
           >
             <X size={14} strokeWidth={1.6} />

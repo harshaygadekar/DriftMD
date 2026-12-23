@@ -413,7 +413,15 @@ export const Sidebar: React.FC = () => {
                 >
                   <button
                     type="button"
+                    title={file.name}
                     onClick={() => void selectFile(file.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'F2') {
+                        e.preventDefault();
+                        setRenamingId(file.id);
+                        setRenameValue(file.name);
+                      }
+                    }}
                     aria-current={isActive ? 'page' : undefined}
                     style={{
                       flex: 1,

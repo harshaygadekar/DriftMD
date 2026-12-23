@@ -6,6 +6,7 @@ import {
   Layers,
   Lock,
   Moon,
+  PanelLeft,
   RotateCcw,
   Search,
   Settings,
@@ -47,12 +48,14 @@ export const CommandPalette: React.FC = () => {
   const themeMode = useUiStore((s) => s.themeMode);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const resetSidebarWidth = useUiStore((s) => s.resetSidebarWidth);
   const resetSplitRatio = useUiStore((s) => s.resetSplitRatio);
 
   const pauseLocked = useEditorStore((s) => s.pauseLocked);
   const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
   const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
+  const triggerAiPolish = useEditorStore((s) => s.triggerAiPolish);
   const triggerFormatDocument = useEditorStore((s) => s.triggerFormatDocument);
 
   const files = useWorkspaceStore((s) => s.files);
@@ -126,6 +129,22 @@ export const CommandPalette: React.FC = () => {
         run: triggerForceConvert,
       },
       {
+        id: 'action-ai-polish',
+        group: 'Actions',
+        label: 'Polish with Local AI (Ollama)',
+        hint: 'Ctrl+Shift+A',
+        icon: <Sparkles size={14} strokeWidth={1.65} />,
+        run: triggerAiPolish,
+      },
+      {
+        id: 'action-toggle-sidebar',
+        group: 'Actions',
+        label: 'Toggle Sidebar',
+        hint: 'Ctrl+B',
+        icon: <PanelLeft size={14} strokeWidth={1.65} />,
+        run: toggleSidebar,
+      },
+      {
         id: 'action-theme',
         group: 'Actions',
         label:
@@ -180,7 +199,9 @@ export const CommandPalette: React.FC = () => {
     setViewMode,
     themeMode,
     togglePauseLocked,
+    toggleSidebar,
     toggleTheme,
+    triggerAiPolish,
     triggerForceConvert,
     triggerFormatDocument,
   ]);

@@ -35,6 +35,91 @@ describe('findBlocks & findBlockAtPos', () => {
     // Index 6 is the empty line between `\n\n` and `\nsecond`.
     expect(findBlockAtPos(doc, 6)).toBeNull();
   });
+
+  it('keeps blank lines inside ~~~ tilde fences together and ignores mismatched closing backticks', () => {
+    const doc = [
+      'Intro text',
+      '',
+      '~~~python',
+      'def greet():',
+      '```',
+      '',
+      '    return "hi"',
+      '~~~',
+      '',
+      'After block',
+    ].join('\n');
+
+    const blocks = findBlocks(doc);
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0].text).toBe('Intro text');
+    expect(blocks[1].text).toBe('~~~python\ndef greet():\n```\n\n    return "hi"\n~~~');
+    expect(blocks[2].text).toBe('After block');
+  });
+
+  it('handles 4-backtick nested fences containing triple backticks and blank lines', () => {
+    const doc = [
+      '````markdown',
+      'Outer example',
+      '',
+      '```js',
+      'const x = 1;',
+      '```',
+      '',
+      'Still inside outer fence',
+      '````',
+      '',
+      'Next paragraph',
+    ].join('\n');
+
+    const blocks = findBlocks(doc);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].text).toContain('```js\nconst x = 1;\n```');
+    expect(blocks[0].text).toContain('Still inside outer fence');
+    expect(blocks[1].text).toBe('Next paragraph');
+  });
+
+  it('does not treat single-line inline backticks like ```code``` as opening a fence', () => {
+    const doc = ['```inline```', '', 'Second paragraph'].join('\n');
+    const blocks = findBlocks(doc);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].text).toBe('```inline```');
+    expect(blocks[1].text).toBe('Second paragraph');
+  });
+
+  it('closes an unclosed fence cleanly at EOF with valid bounds', () => {
+    const doc = ['Heading', '', '```ts', 'const open = true;', '', 'console.log(open);'].join('\n');
+    const blocks = findBlocks(doc);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].text).toBe('Heading');
+    expect(blocks[1].from).toBeLessThan(blocks[1].to);
+    expect(blocks[1].to).toBe(doc.length);
+    expect(blocks[1].text).toBe('```ts\nconst open = true;\n\nconsole.log(open);');
+  });
+
+  it('parses mixed prose, lists, and fenced code blocks cleanly', () => {
+    const doc = [
+      '# Title',
+      '',
+      '- item one',
+      '- item two',
+      '',
+      '~~~sh',
+      'echo hello',
+      '~~~',
+      '',
+      'Closing note',
+    ].join('\n');
+
+    const blocks = findBlocks(doc);
+    expect(blocks).toHaveLength(4);
+    expect(blocks.map((b) => b.id)).toEqual(['block-0', 'block-1', 'block-2', 'block-3']);
+    for (const block of blocks) {
+      expect(block.from).toBeGreaterThanOrEqual(0);
+      expect(block.to).toBeLessThanOrEqual(doc.length);
+      expect(doc.slice(block.from, block.to)).toBe(block.text);
+    }
+  });
 });
 
 describe('IdleStateMachine', () => {

@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DRIFT_TOKENS, driftTheme } from '../driftTheme';
+import { useEditorStore } from '../../store/editorStore';
 import { useUiStore } from '../../store/uiStore';
+import * as tauriIpc from '../../utils/tauriIpc';
 
 describe('driftTheme & DRIFT_TOKENS', () => {
   it('matches exact dark stone palette values from design.md', () => {
@@ -53,22 +55,9 @@ describe('useUiStore', () => {
       splitRatio: 48,
       isWindowMaximized: false,
       viewMode: 'flow',
-      activeFileId: 'patterns',
       rhythmPopoverOpen: false,
       commandPaletteOpen: false,
       settingsOpen: false,
-      autoFormatEnabled: true,
-      pauseLocked: false,
-      idleTimeoutSec: 5,
-      isManualMode: false,
-      engineMode: 'local_instant',
-      ollamaUrl: 'http://localhost:11434',
-      ollamaModel: 'qwen2.5:3b',
-      stripCodeComments: true,
-      arrowsToTables: true,
-      undoChipVisible: true,
-      undoCount: 0,
-      settlingRemainingSec: 2,
     });
   });
 
@@ -78,24 +67,6 @@ describe('useUiStore', () => {
 
     useUiStore.getState().toggleTheme();
     expect(useUiStore.getState().themeMode).toBe('dark');
-  });
-
-  it('clamps idle timeout to 1..30 seconds and clears manual mode', () => {
-    useUiStore.getState().setManualMode();
-    expect(useUiStore.getState().isManualMode).toBe(true);
-
-    useUiStore.getState().setIdleTimeoutSec(0.2);
-    expect(useUiStore.getState().idleTimeoutSec).toBe(1);
-    expect(useUiStore.getState().isManualMode).toBe(false);
-
-    useUiStore.getState().setIdleTimeoutSec(45);
-    expect(useUiStore.getState().idleTimeoutSec).toBe(30);
-    expect(useUiStore.getState().isManualMode).toBe(false);
-  });
-
-  it('switches to manual mode', () => {
-    useUiStore.getState().setManualMode();
-    expect(useUiStore.getState().isManualMode).toBe(true);
   });
 
   it('auto-collapses sidebar in split view below 1360px', () => {
@@ -108,14 +79,6 @@ describe('useUiStore', () => {
     useUiStore.getState().setViewMode('split', 1440);
     expect(useUiStore.getState().viewMode).toBe('split');
     expect(useUiStore.getState().sidebarOpen).toBe(true);
-  });
-
-  it('toggles pause lock state', () => {
-    useUiStore.getState().togglePauseLocked();
-    expect(useUiStore.getState().pauseLocked).toBe(true);
-
-    useUiStore.getState().togglePauseLocked();
-    expect(useUiStore.getState().pauseLocked).toBe(false);
   });
 
   it('clamps sidebar width between 180px and 340px and resets to 230px', () => {
@@ -144,5 +107,122 @@ describe('useUiStore', () => {
 
     useUiStore.getState().resetSplitRatio();
     expect(useUiStore.getState().splitRatio).toBe(48);
+  });
+
+  it('toggles sidebar and rhythm popover states', () => {
+    useUiStore.getState().toggleSidebar();
+    expect(useUiStore.getState().sidebarOpen).toBe(false);
+    useUiStore.getState().toggleSidebar();
+    expect(useUiStore.getState().sidebarOpen).toBe(true);
+
+    useUiStore.getState().toggleRhythmPopover();
+    expect(useUiStore.getState().rhythmPopoverOpen).toBe(true);
+    useUiStore.getState().setRhythmPopoverOpen(false);
+    expect(useUiStore.getState().rhythmPopoverOpen).toBe(false);
+  });
+});
+
+describe('useEditorStore', () => {
+  beforeEach(() => {
+    useEditorStore.setState({
+      idleTimeoutMs: 5000,
+      autoFormatEnabled: true,
+      pauseLocked: false,
+      isManualMode: false,
+      engineMode: 'local_instant',
+      stripCodeComments: true,
+      arrowsToTables: true,
+      ollamaUrl: 'http://localhost:11434',
+      ollamaModel: 'qwen2.5:3b',
+      ollamaStatus: 'idle',
+      detectedLanguage: null,
+      languageHint: '',
+      aiPolishRequestId: 0,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('defaults detectedLanguage to null for unlinked Markdown notes', () => {
+    expect(useEditorStore.getState().detectedLanguage).toBeNull();
+  });
+
+  it('clamps idle timeout to 1..30 seconds and clears manual mode', () => {
+    const saveSpy = vi.spyOn(tauriIpc, 'invokeSaveConfig').mockResolvedValue();
+
+    useEditorStore.getState().setManualMode(true);
+    expect(useEditorStore.getState().isManualMode).toBe(true);
+    expect(saveSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ isManualMode: true }),
+    );
+
+    useEditorStore.getState().setIdleTimeoutSec(0.2);
+    expect(useEditorStore.getState().idleTimeoutMs).toBe(1000);
+    expect(useEditorStore.getState().isManualMode).toBe(false);
+
+    useEditorStore.getState().setIdleTimeoutSec(45);
+    expect(useEditorStore.getState().idleTimeoutMs).toBe(30000);
+    expect(useEditorStore.getState().isManualMode).toBe(false);
+  });
+
+  it('hydrates and toggles manual mode cleanly', async () => {
+    vi.spyOn(tauriIpc, 'invokeLoadConfig').mockResolvedValue({
+      idleTimeoutMs: 10000,
+      autoFormatEnabled: true,
+      pauseLocked: false,
+      isManualMode: true,
+      engineMode: 'local_ollama',
+      stripCodeComments: false,
+      arrowsToTables: true,
+      ollamaUrl: 'http://localhost:11435',
+      ollamaModel: 'qwen2.5:7b',
+    });
+
+    await useEditorStore.getState().hydrateConfig();
+    const state = useEditorStore.getState();
+    expect(state.isManualMode).toBe(true);
+    expect(state.idleTimeoutMs).toBe(10000);
+    expect(state.engineMode).toBe('local_ollama');
+    expect(state.getConversionConfig().isManualMode).toBe(true);
+  });
+
+  it('toggles pause lock state', () => {
+    vi.spyOn(tauriIpc, 'invokeSaveConfig').mockResolvedValue();
+
+    useEditorStore.getState().togglePauseLocked();
+    expect(useEditorStore.getState().pauseLocked).toBe(true);
+
+    useEditorStore.getState().togglePauseLocked();
+    expect(useEditorStore.getState().pauseLocked).toBe(false);
+  });
+
+  it('checks Ollama status and updates ollamaStatus safely', async () => {
+    const statusSpy = vi
+      .spyOn(tauriIpc, 'invokeCheckOllamaStatus')
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    expect(useEditorStore.getState().ollamaStatus).toBe('idle');
+    const online = await useEditorStore.getState().checkOllamaStatus();
+    expect(online).toBe(true);
+    expect(useEditorStore.getState().ollamaStatus).toBe('online');
+
+    useEditorStore.getState().setOllamaUrl('http://localhost:11435');
+    expect(useEditorStore.getState().ollamaStatus).toBe('idle');
+
+    const offline = await useEditorStore.getState().checkOllamaStatus();
+    expect(offline).toBe(false);
+    expect(useEditorStore.getState().ollamaStatus).toBe('offline');
+    expect(statusSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('increments aiPolishRequestId on triggerAiPolish', () => {
+    expect(useEditorStore.getState().aiPolishRequestId).toBe(0);
+    useEditorStore.getState().triggerAiPolish();
+    expect(useEditorStore.getState().aiPolishRequestId).toBe(1);
+    useEditorStore.getState().triggerAiPolish();
+    expect(useEditorStore.getState().aiPolishRequestId).toBe(2);
   });
 });

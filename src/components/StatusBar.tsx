@@ -26,11 +26,20 @@ export const StatusBar: React.FC = () => {
   const isManualMode = useEditorStore((s) => s.isManualMode);
   const engineMode = useEditorStore((s) => s.engineMode);
   const detectedLanguage = useEditorStore((s) => s.detectedLanguage);
+  const documentText = useEditorStore((s) => s.documentText);
   const wordCount = useEditorStore((s) => s.wordCount);
   const undoBanner = useEditorStore((s) => s.undoBanner);
   const statusNote = useEditorStore((s) => s.statusNote);
   const setUndoBannerHovered = useEditorStore((s) => s.setUndoBannerHovered);
   const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
+
+  const charCount = documentText.length;
+  const readingTimeLabel =
+    wordCount <= 0
+      ? null
+      : wordCount < 200
+        ? '<1 min read'
+        : `~${Math.max(1, Math.round(wordCount / 200))} min read`;
 
   const idleTimeoutSec = idleTimeoutMs / 1000;
   const delayLabel = Number.isInteger(idleTimeoutSec)
@@ -178,9 +187,25 @@ export const StatusBar: React.FC = () => {
             </span>
           ) : null}
 
-          <span className="drift-tabular" style={{ color: 'var(--text-secondary)' }}>
-            {wordCount} {wordCount === 1 ? 'word' : 'words'}
-          </span>
+          <Stack direction="horizontal" vAlign="center" gap={1.5}>
+            <span
+              className="drift-tabular"
+              title={`${wordCount} ${wordCount === 1 ? 'word' : 'words'} · ${charCount.toLocaleString()} ${charCount === 1 ? 'character' : 'characters'}`}
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {wordCount} {wordCount === 1 ? 'word' : 'words'}
+            </span>
+            {readingTimeLabel ? (
+              <>
+                <span aria-hidden="true" style={{ color: 'var(--text-tertiary)' }}>
+                  ·
+                </span>
+                <span className="drift-tabular" style={{ color: 'var(--text-tertiary)' }}>
+                  {readingTimeLabel}
+                </span>
+              </>
+            ) : null}
+          </Stack>
         </Stack>
       </footer>
 

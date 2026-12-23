@@ -426,128 +426,172 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
   ];
 
   if (opts.mode === 'raw') {
-    const rawActionsPlugin = ViewPlugin.fromClass(
-      class {
-        private readonly view: EditorView;
-        private docVersion = 0;
-        private destroyed = false;
-        private lastFormatUndo: FormatUndoRecord | null = null;
+    let rawPluginInstance: RawActionsPlugin | null = null;
 
-        constructor(view: EditorView) {
-          this.view = view;
-          useEditorStore.getState().registerEditorActions({
-            undoFormat: () => this.performFormatUndo(),
-            forceConvert: () => {
-              void this.formatEntireDocument();
-            },
-            formatDocument: () => this.formatEntireDocument(),
-          });
-        }
+    class RawActionsPlugin {
+      private readonly view: EditorView;
+      private readonly unsubStore: () => void;
+      private docVersion = 0;
+      private destroyed = false;
+      private lastFormatUndo: FormatUndoRecord | null = null;
 
-        update(update: ViewUpdate) {
-          if (update.docChanged) {
-            this.docVersion += 1;
+      constructor(view: EditorView) {
+        this.view = view;
+        rawPluginInstance = this;
+        useEditorStore.getState().registerEditorActions({
+          undoFormat: () => this.performFormatUndo(),
+          forceConvert: () => {
+            void this.formatEntireDocument();
+          },
+          formatDocument: () => this.formatEntireDocument(),
+        });
+
+        this.unsubStore = useEditorStore.subscribe((next, prev) => {
+          if (next.aiPolishRequestId !== prev.aiPolishRequestId) {
+            this.performAiPolish();
           }
-          this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+        });
+      }
+
+      update(update: ViewUpdate) {
+        if (update.docChanged) {
+          this.docVersion += 1;
+        }
+        this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+      }
+
+      performAiPolish(): void {
+        void this.formatEntireDocument({ engineModeOverride: 'local_ollama', showAiNote: true });
+      }
+
+      performFormatUndo(): boolean {
+        const rec = this.lastFormatUndo;
+        if (!rec) return false;
+
+        let ok = false;
+        if (rec.isLatestEdit) {
+          ok = undo(this.view);
+        } else {
+          const docLen = this.view.state.doc.length;
+          const safeFrom = Math.max(0, Math.min(rec.from, docLen));
+          const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
+          this.view.dispatch({
+            changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
+            selection: { anchor: safeFrom + rec.rawText.length },
+            annotations: [
+              driftFormatUndoAnnotation.of(true),
+              isolateHistory.of('full'),
+              Transaction.addToHistory.of(true),
+            ],
+          });
+          ok = true;
         }
 
-        performFormatUndo(): boolean {
-          const rec = this.lastFormatUndo;
-          if (!rec) return false;
+        if (ok) {
+          this.lastFormatUndo = null;
+          useEditorStore.getState().dismissUndoBanner();
+          this.view.focus();
+        }
+        return ok;
+      }
 
-          let ok = false;
-          if (rec.isLatestEdit) {
-            ok = undo(this.view);
-          } else {
-            const docLen = this.view.state.doc.length;
-            const safeFrom = Math.max(0, Math.min(rec.from, docLen));
-            const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
+      async formatEntireDocument(opts?: {
+        engineModeOverride?: 'local_instant' | 'local_ollama';
+        showAiNote?: boolean;
+      }): Promise<void> {
+        const capturedVersion = this.docVersion;
+        const store = useEditorStore.getState();
+        const current = this.view.state.doc.toString();
+        if (!current.trim()) return;
+        const baseConfig = store.getConversionConfig();
+        const config = opts?.engineModeOverride
+          ? { ...baseConfig, engineMode: opts.engineModeOverride }
+          : baseConfig;
+        try {
+          const res = await invokeConvertDocument(current, config, store.languageHint);
+          if (this.destroyed || this.docVersion !== capturedVersion) {
+            return;
+          }
+          if (res.detectedLanguage) {
+            store.setDetectedLanguage(res.detectedLanguage);
+          }
+          const changed = res.changed && res.markdown !== current;
+          if (changed) {
             this.view.dispatch({
-              changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
-              selection: { anchor: safeFrom + rec.rawText.length },
+              changes: { from: 0, to: current.length, insert: res.markdown },
+              selection: {
+                anchor: Math.min(res.markdown.length, this.view.state.selection.main.head),
+              },
               annotations: [
-                driftFormatUndoAnnotation.of(true),
+                driftAutoFormatAnnotation.of(true),
                 isolateHistory.of('full'),
                 Transaction.addToHistory.of(true),
               ],
             });
-            ok = true;
-          }
+            this.lastFormatUndo = {
+              from: 0,
+              to: res.markdown.length,
+              rawText: current,
+              formattedText: res.markdown,
+              isLatestEdit: true,
+            };
+            store.showUndoBanner(1);
 
-          if (ok) {
-            this.lastFormatUndo = null;
-            useEditorStore.getState().dismissUndoBanner();
-            this.view.focus();
-          }
-          return ok;
-        }
-
-        async formatEntireDocument(): Promise<void> {
-          const capturedVersion = this.docVersion;
-          const store = useEditorStore.getState();
-          const current = this.view.state.doc.toString();
-          if (!current.trim()) return;
-          try {
-            const res = await invokeConvertDocument(
-              current,
-              store.getConversionConfig(),
-              store.languageHint,
-            );
-            if (this.destroyed || this.docVersion !== capturedVersion) {
-              return;
-            }
-            if (res.fallbackNote) {
-              store.showStatusNote(res.fallbackNote);
-            }
-            if (res.detectedLanguage) {
-              store.setDetectedLanguage(res.detectedLanguage);
-            }
-            if (res.changed && res.markdown !== current) {
-              this.view.dispatch({
-                changes: { from: 0, to: current.length, insert: res.markdown },
-                selection: {
-                  anchor: Math.min(res.markdown.length, this.view.state.selection.main.head),
-                },
-                annotations: [
-                  driftAutoFormatAnnotation.of(true),
-                  isolateHistory.of('full'),
-                  Transaction.addToHistory.of(true),
-                ],
+            const ws = useWorkspaceStore.getState();
+            const activeFile = ws.getActiveFile();
+            if (ws.rootPath && activeFile) {
+              void invokeRecordHistorySnapshot(ws.rootPath, {
+                blockId: 'document',
+                filePath: activeFile.path,
+                beforeRaw: current,
+                afterMarkdown: res.markdown,
+                timestampMs: Date.now(),
               });
-              this.lastFormatUndo = {
-                from: 0,
-                to: res.markdown.length,
-                rawText: current,
-                formattedText: res.markdown,
-                isLatestEdit: true,
-              };
-              store.showUndoBanner(1);
-
-              const ws = useWorkspaceStore.getState();
-              const activeFile = ws.getActiveFile();
-              if (ws.rootPath && activeFile) {
-                void invokeRecordHistorySnapshot(ws.rootPath, {
-                  blockId: 'document',
-                  filePath: activeFile.path,
-                  beforeRaw: current,
-                  afterMarkdown: res.markdown,
-                  timestampMs: Date.now(),
-                });
-              }
             }
-          } catch {
-            // Ignore transient conversion errors cleanly.
+          }
+          if (res.fallbackNote) {
+            store.showStatusNote(res.fallbackNote);
+          } else if (opts?.showAiNote) {
+            store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+          }
+        } catch {
+          if (opts?.showAiNote && !this.destroyed) {
+            store.showStatusNote('Local AI polish unavailable');
           }
         }
+      }
 
-        destroy() {
-          this.destroyed = true;
+      destroy() {
+        this.destroyed = true;
+        this.unsubStore();
+        if (rawPluginInstance === this) {
+          rawPluginInstance = null;
           useEditorStore.getState().registerEditorActions(null);
         }
-      },
+      }
+    }
+
+    const rawActionsPlugin = ViewPlugin.fromClass(RawActionsPlugin);
+    const rawKeymap = Prec.high(
+      keymap.of([
+        {
+          key: 'Mod-Shift-a',
+          run: () => {
+            rawPluginInstance?.performAiPolish();
+            return true;
+          },
+        },
+        {
+          key: 'Mod-Shift-A',
+          run: () => {
+            rawPluginInstance?.performAiPolish();
+            return true;
+          },
+        },
+      ]),
     );
 
-    extensions.push(rawActionsPlugin, keymap.of([...defaultKeymap, ...historyKeymap]));
+    extensions.push(rawActionsPlugin, rawKeymap, keymap.of([...defaultKeymap, ...historyKeymap]));
     return extensions;
   }
 
@@ -618,6 +662,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           if (!this.machine.isAutoBlocked() && snap.dirtyBlockId) {
             this.ensureTicking();
           }
+        }
+        if (next.aiPolishRequestId !== prev.aiPolishRequestId) {
+          this.performAiPolish();
         }
       });
 
@@ -743,32 +790,55 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       }
     }
 
-    public async performFormatDocument(): Promise<void> {
+    public performAiPolish(): void {
+      const docText = this.view.state.doc.toString();
+      const activeBlock = findBlockAtPos(docText, this.view.state.selection.main.head);
+      if (activeBlock) {
+        const snap = this.machine.forceConvert(activeBlock.id);
+        this.pushIdleSnapshot(snap, true);
+        if (snap.shouldConvert) {
+          void this.runConversion(activeBlock, {
+            engineModeOverride: 'local_ollama',
+            showAiNote: true,
+          });
+        }
+        return;
+      }
+      if (docText.trim().length > 0) {
+        void this.performFormatDocument({
+          engineModeOverride: 'local_ollama',
+          showAiNote: true,
+        });
+      }
+    }
+
+    public async performFormatDocument(opts?: {
+      engineModeOverride?: 'local_instant' | 'local_ollama';
+      showAiNote?: boolean;
+    }): Promise<void> {
       const capturedVersion = this.docVersion;
       const store = useEditorStore.getState();
       const rawDoc = this.view.state.doc.toString();
       if (!rawDoc.trim()) return;
 
+      const baseConfig = store.getConversionConfig();
+      const config = opts?.engineModeOverride
+        ? { ...baseConfig, engineMode: opts.engineModeOverride }
+        : baseConfig;
+
       try {
-        const res = await invokeConvertDocument(
-          rawDoc,
-          store.getConversionConfig(),
-          store.languageHint,
-        );
+        const res = await invokeConvertDocument(rawDoc, config, store.languageHint);
 
         if (this.destroyed || this.docVersion !== capturedVersion) {
           return;
-        }
-
-        if (res.fallbackNote) {
-          store.showStatusNote(res.fallbackNote);
         }
 
         if (res.detectedLanguage) {
           store.setDetectedLanguage(res.detectedLanguage);
         }
 
-        if (res.changed && res.markdown !== rawDoc) {
+        const changed = res.changed && res.markdown !== rawDoc;
+        if (changed) {
           this.view.dispatch({
             changes: { from: 0, to: rawDoc.length, insert: res.markdown },
             selection: { anchor: Math.min(res.markdown.length, this.view.state.selection.main.head) },
@@ -802,8 +872,15 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             });
           }
         }
+        if (res.fallbackNote) {
+          store.showStatusNote(res.fallbackNote);
+        } else if (opts?.showAiNote) {
+          store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+        }
       } catch {
-        // Ignore transient conversion errors cleanly.
+        if (opts?.showAiNote && !this.destroyed) {
+          store.showStatusNote('Local AI polish unavailable');
+        }
       }
     }
 
@@ -838,26 +915,32 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       this.rafId = window.requestAnimationFrame(loop);
     }
 
-    private async runConversion(targetBlock: DocumentBlock): Promise<void> {
+    private async runConversion(
+      targetBlock: DocumentBlock,
+      opts?: {
+        engineModeOverride?: 'local_instant' | 'local_ollama';
+        showAiNote?: boolean;
+      },
+    ): Promise<void> {
       const capturedVersion = this.docVersion;
       const store = useEditorStore.getState();
+      const baseConfig = store.getConversionConfig();
+      const config = opts?.engineModeOverride
+        ? { ...baseConfig, engineMode: opts.engineModeOverride }
+        : baseConfig;
 
       try {
         const res = await invokeConvertBlock({
           blockId: targetBlock.id,
           rawText: targetBlock.text,
           languageHint: store.languageHint,
-          config: store.getConversionConfig(),
+          config,
         });
 
         // Strict safety guard: NEVER mutate CodeMirror if the user typed while IPC was in flight.
         if (this.destroyed || this.docVersion !== capturedVersion) {
           this.machine.onConversionCancelled();
           return;
-        }
-
-        if (res.fallbackNote) {
-          useEditorStore.getState().showStatusNote(res.fallbackNote);
         }
 
         if (res.detectedLanguage) {
@@ -871,7 +954,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           return;
         }
 
-        if (res.changed && res.markdown !== targetBlock.text) {
+        const changed = res.changed && res.markdown !== targetBlock.text;
+        if (changed) {
           this.view.dispatch({
             changes: {
               from: targetBlock.from,
@@ -936,8 +1020,17 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           const settledSnap = this.machine.onConversionComplete();
           this.pushIdleSnapshot(settledSnap, true);
         }
+
+        if (res.fallbackNote) {
+          useEditorStore.getState().showStatusNote(res.fallbackNote);
+        } else if (opts?.showAiNote) {
+          useEditorStore.getState().showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+        }
       } catch {
         this.machine.onConversionCancelled();
+        if (opts?.showAiNote && !this.destroyed) {
+          useEditorStore.getState().showStatusNote('Local AI polish unavailable');
+        }
       } finally {
         this.hideOverlay();
       }
@@ -1023,6 +1116,20 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         key: 'Mod-Shift-Enter',
         run: () => {
           pluginInstance?.performForceConvert();
+          return true;
+        },
+      },
+      {
+        key: 'Mod-Shift-a',
+        run: () => {
+          pluginInstance?.performAiPolish();
+          return true;
+        },
+      },
+      {
+        key: 'Mod-Shift-A',
+        run: () => {
+          pluginInstance?.performAiPolish();
           return true;
         },
       },

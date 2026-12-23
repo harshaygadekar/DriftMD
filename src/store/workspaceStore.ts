@@ -112,17 +112,26 @@ export interface WorkspaceState {
   deleteNote: (fileId: string) => Promise<void>;
   linkSourceFile: (sourcePath: string | null) => Promise<void>;
   scheduleAutoSave: (content: string) => void;
+  updateWatchedSourceContent: (content: string) => void;
   applySourceFileUpdate: (payload: SourceFileUpdatedEvent) => void;
   clearError: () => void;
 }
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let sourceSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const demoBuffers: Record<string, string> = { ...INITIAL_DEMO_CONTENTS };
 
 function cancelPendingAutoSave(): void {
   if (autoSaveTimer !== null) {
     clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
+  }
+}
+
+function cancelPendingSourceSave(): void {
+  if (sourceSaveTimer !== null) {
+    clearTimeout(sourceSaveTimer);
+    sourceSaveTimer = null;
   }
 }
 
@@ -166,6 +175,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   openFolderPath: async (path: string) => {
     cancelPendingAutoSave();
+    cancelPendingSourceSave();
     await invokeStopWatching();
 
     try {
@@ -207,6 +217,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!target) return;
 
     cancelPendingAutoSave();
+    cancelPendingSourceSave();
 
     if (state.isDemoWorkspace) {
       const prevId = state.activeFileId;
@@ -385,6 +396,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const wasActive = state.activeFileId === fileId;
     if (wasActive) {
       cancelPendingAutoSave();
+      cancelPendingSourceSave();
     }
 
     if (!state.isDemoWorkspace) {
@@ -426,6 +438,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     const active = state.getActiveFile();
     if (!active) return;
+
+    cancelPendingSourceSave();
 
     if (!sourcePath) {
       await invokeStopWatching();
@@ -519,6 +533,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
               err instanceof Error ? err.message : 'Auto-save failed',
           });
         });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+  },
+
+  updateWatchedSourceContent: (content: string) => {
+    const state = get();
+    set({
+      watchedSourceContent: content,
+      lastWatchSyncAt: Date.now(),
+    });
+
+    if (state.isDemoWorkspace || !state.watchedSourcePath) {
+      return;
+    }
+
+    cancelPendingSourceSave();
+    const targetSourcePath = state.watchedSourcePath;
+    sourceSaveTimer = setTimeout(() => {
+      sourceSaveTimer = null;
+      void invokeWriteFile(targetSourcePath, content).catch((err) => {
+        set({
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : `Failed to save ${state.watchedSourceName ?? 'source file'}`,
+        });
+      });
     }, AUTO_SAVE_DEBOUNCE_MS);
   },
 

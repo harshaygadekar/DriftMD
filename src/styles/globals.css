@@ -244,6 +244,12 @@
     pointer-events: auto;
   }
 
+  button.drift-file-row:focus-visible,
+  .drift-file-row:has(button:focus-visible) {
+    outline: 2px solid var(--accent-sage);
+    outline-offset: -2px;
+  }
+
   /* Interactive draggable resize handle (sidebar edge & split divider) */
   .drift-resize-handle {
     position: relative;
@@ -834,6 +840,148 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }
+
+  /* Split Watch View: Shiki-highlighted & editable source pane */
+  .drift-split-source-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    align-items: stretch;
+    overflow: auto;
+    background: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.6;
+    font-variant-ligatures: contextual;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  .drift-split-source-wrap:focus-within {
+    outline: 2px solid var(--accent-sage);
+    outline-offset: -2px;
+  }
+
+  .drift-split-source-wrap::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .drift-split-source-wrap::-webkit-scrollbar-track,
+  .drift-split-source-wrap::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  .drift-split-source-wrap::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+    transition: background-color 140ms var(--ease-calm);
+  }
+
+  .drift-split-source-wrap::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+
+  .drift-split-shiki {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+  }
+
+  .drift-split-shiki pre.shiki {
+    background: transparent !important;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.6;
+    font-variant-ligatures: contextual;
+    color: var(--text-primary);
+    overflow: visible;
+  }
+
+  .drift-split-shiki pre.shiki code {
+    display: block;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  .drift-split-shiki pre.shiki .line {
+    display: block;
+    min-height: 1.6em;
+    line-height: 1.6;
+  }
+
+  .drift-split-source-textarea {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+    caret-color: var(--accent-sage);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.6;
+    font-variant-ligatures: contextual;
+    tab-size: 2;
+    white-space: pre;
+    resize: none;
+    overflow: visible;
+  }
+
+  .drift-split-source-textarea:focus,
+  .drift-split-source-textarea:focus-visible {
+    outline: none;
+  }
+
+  .drift-split-mode-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 120ms var(--ease-calm),
+      border-color 120ms var(--ease-calm),
+      color 120ms var(--ease-calm);
+  }
+
+  .drift-split-mode-toggle:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .drift-split-mode-toggle[aria-pressed="true"] {
+    background: var(--accent-sage-soft);
+    border-color: var(--accent-sage-border);
+    color: var(--accent-sage);
+  }
+
+  .drift-split-mode-toggle:focus-visible {
+    outline: 2px solid var(--accent-sage);
+    outline-offset: 2px;
+  }
 }
 
 @keyframes drift-sage-wash {
@@ -847,6 +995,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .drift-sidebar,
+  .drift-file-row,
   .drift-file-row-actions,
   .drift-resize-handle,
   .drift-resize-handle::after,
@@ -854,6 +1003,8 @@
   .drift-palette-search,
   .drift-edit-raw-pill,
   .drift-code-copy-btn,
+  .drift-split-mode-toggle,
+  .drift-split-source-wrap::-webkit-scrollbar-thumb,
   .drift-cm-settle-label {
     transition-duration: 0.01ms !important;
   }

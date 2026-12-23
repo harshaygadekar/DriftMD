@@ -336,6 +336,32 @@ export interface SettledBlockWidgetOptions {
   onUnfold: (pos: number) => void;
 }
 
+/**
+ * Estimates a character offset inside `markdown` from a vertical click ratio (0..1)
+ * or explicit line index so unfolding a multi-line settled block places the cursor
+ * near the clicked line instead of always jumping to line 1.
+ */
+export function estimateClickOffset(
+  markdown: string,
+  ratio: number,
+  explicitLineIndex?: number,
+): number {
+  const lines = markdown.split('\n');
+  if (lines.length <= 1) return 0;
+
+  const clampedRatio = Math.max(0, Math.min(1, ratio));
+  const targetIdx =
+    explicitLineIndex !== undefined
+      ? Math.max(0, Math.min(lines.length - 1, explicitLineIndex))
+      : Math.min(lines.length - 1, Math.floor(clampedRatio * lines.length));
+
+  let offset = 0;
+  for (let i = 0; i < targetIdx; i++) {
+    offset += lines[i].length + 1;
+  }
+  return offset;
+}
+
 export class SettledBlockWidget extends WidgetType {
   private readonly markdown: string;
   private readonly blockFrom: number;
@@ -360,6 +386,30 @@ export class SettledBlockWidget extends WidgetType {
       other.blockFrom === this.blockFrom &&
       other.justSettled === this.justSettled
     );
+  }
+
+  private resolveClickPos(content: HTMLElement, e: MouseEvent): number {
+    const target = e.target as HTMLElement | null;
+    const codeLine = target?.closest('.drift-code-card pre .line');
+    if (codeLine) {
+      const pre = codeLine.closest('pre');
+      if (pre) {
+        const allLines = Array.from(pre.querySelectorAll('.line'));
+        const idx = allLines.indexOf(codeLine);
+        if (idx >= 0) {
+          // Skip the opening fence line (``` / ~~~) so line 0 of code maps to line 1 of block.
+          const rawLines = this.markdown.split('\n');
+          const fenceStart = rawLines.findIndex((l) => /^ {0,3}(`{3,}|~{3,})/.test(l));
+          const targetLine = fenceStart >= 0 ? fenceStart + 1 + idx : idx;
+          return this.blockFrom + estimateClickOffset(this.markdown, 0, targetLine);
+        }
+      }
+    }
+
+    const rect = content.getBoundingClientRect();
+    if (rect.height <= 0) return this.blockFrom;
+    const ratio = (e.clientY - rect.top) / rect.height;
+    return this.blockFrom + estimateClickOffset(this.markdown, ratio);
   }
 
   override toDOM(): HTMLElement {
@@ -396,7 +446,7 @@ export class SettledBlockWidget extends WidgetType {
         return;
       }
       e.preventDefault();
-      this.onUnfold(this.blockFrom);
+      this.onUnfold(this.resolveClickPos(content, e));
     });
 
     return wrapper;
