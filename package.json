@@ -9,6 +9,8 @@
 		"preview": "vite preview",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
+		"test:e2e": "playwright test",
+		"test:e2e:ui": "playwright test --ui",
 		"tauri": "tauri"
 	},
 	"dependencies": {
@@ -34,6 +36,7 @@
 	},
 	"devDependencies": {
 		"@astryxdesign/cli": "^0.7.31",
+		"@playwright/test": "^1.66.1",
 		"@tailwindcss/vite": "^4.3.5",
 		"@tauri-apps/cli": "^2.13.1",
 		"@types/react": "^19.3.4",
