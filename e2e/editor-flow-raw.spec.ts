@@ -460,7 +460,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
       // SPLIT-04: tabular-nums line numbers and zero artificial Markdown syntax inside raw `/* ... */`.
       const pre = splitView.sourcePre(page);
       await expect(pre).toBeVisible();
-      const firstLineNum = pre.locator('.drift-tabular').first();
+      const firstLineNum = splitView.leftPane(page).locator('.drift-tabular').first();
       const lineNumStyles = await getComputedSnapshot(firstLineNum, ['font-variant-numeric']);
       expect(lineNumStyles['font-variant-numeric']).toContain('tabular-nums');
 
@@ -648,6 +648,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
       ].join('\n');
 
       await titlebar.viewModeRadio(page, 'Raw').click();
+      await expect(canvas.rawEditorHost(page)).toBeVisible();
       await replaceEditorContent(page, sampleMd);
       await titlebar.viewModeRadio(page, 'Split').click();
 
