@@ -178,8 +178,8 @@ export const SplitWatchView: React.FC = () => {
         if (seq !== editSeqRef.current || useEditorStore.getState().documentText !== before) return;
         if (res.detectedLanguage) editor.setDetectedLanguage(res.detectedLanguage);
         if (res.changed) {
-          undo = { before, after: res.markdown };
           apply(res.markdown);
+          undo = { before, after: res.markdown };
           editor.showUndoBanner(1);
         }
         editor.showStatusNote(res.fallbackNote ?? (res.changed ? 'Formatted note' : 'No changes needed'));
@@ -197,15 +197,26 @@ export const SplitWatchView: React.FC = () => {
         return true;
       },
     });
+    const invalidateUndo = () => {
+      if (!undo) return;
+      undo = null;
+      editor.dismissUndoBanner();
+    };
+    const unsubscribeWorkspace = useWorkspaceStore.subscribe((next, prev) => {
+      // A new source revision can produce identical Markdown.
+      if (next.lastWatchSyncAt !== prev.lastWatchSyncAt) invalidateUndo();
+    });
     const unsubscribe = useEditorStore.subscribe((next, prev) => {
+      if (next.documentText !== prev.documentText) invalidateUndo();
       if (next.aiPolishRequestId !== prev.aiPolishRequestId) void format(true);
     });
     return () => {
+      unsubscribeWorkspace();
       unsubscribe();
       editor.registerEditorActions(null);
       editor.dismissUndoBanner();
     };
-  }, [activeFileId]);
+  }, [activeFileId, watchedSourcePath]);
 
   useEffect(() => {
     return () => {

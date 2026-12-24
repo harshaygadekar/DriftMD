@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator } from '@playwright/test';
 import { waitForAppReady } from './helpers/assertions';
-import { canvas, splitView, statusBar, titlebar } from './helpers/selectors';
-import { getTauriCalls, installTauriMock } from './helpers/tauriMock';
+import { canvas, sidebar, splitView, statusBar, titlebar } from './helpers/selectors';
+import { DEFAULT_MOCK_WORKSPACE_ROOT, emitSourceFileUpdated, getTauriCalls, installTauriMock } from './helpers/tauriMock';
 
 const note = readFileSync('e2e/helpers/mixed-note.txt', 'utf8').trimEnd();
 const snippet = 'function ()=>{\nconsole.log(hrsh)}';
@@ -106,3 +106,23 @@ for (const moveCaret of [false, true]) {
     expect((await canvas.cmContent(page).locator('.cm-line').allTextContents()).join('\n')).toBe(note + '\n\n');
   });
 }
+
+test('Split Ctrl+Z cannot revert a newer sync with identical Markdown', async ({ page }) => {
+  const root = DEFAULT_MOCK_WORKSPACE_ROOT;
+  const targetMdPath = `${root}/patterns.md`;
+  await installTauriMock(page, { files: { [targetMdPath]: 'Layer 1: Cleaning', [`${root}/patterns.js`]: '// Cleaning' } });
+  await waitForAppReady(page, { url: '/' });
+  await sidebar.openFolderBtn(page).click();
+  await sidebar.fileItem(page, 'patterns.md').click();
+  await titlebar.viewModeRadio(page, 'Split').click();
+  await page.getByRole('button', { name: 'Format note', exact: true }).click();
+  await expect(statusBar.undoBanner(page)).toBeVisible();
+  await emitSourceFileUpdated(page, {
+    sourcePath: `${root}/patterns.js`, targetMdPath, sourceContent: '// Layer 1: Cleaning',
+    convertedMarkdown: '## Layer 1: Cleaning', detectedLanguage: 'js', durationMs: 4,
+  });
+  await expect(statusBar.undoBanner(page)).toBeHidden({ timeout: 1500 });
+  await page.keyboard.press('Control+z');
+  await titlebar.viewModeRadio(page, 'Raw').click();
+  await expect(canvas.cmContent(page)).toContainText('## Layer 1: Cleaning');
+});
