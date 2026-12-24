@@ -118,22 +118,61 @@ export interface WorkspaceState {
   clearError: () => void;
 }
 
-let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-let sourceSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const demoBuffers: Record<string, string> = { ...INITIAL_DEMO_CONTENTS };
 
-function cancelPendingAutoSave(): void {
-  if (autoSaveTimer !== null) {
-    clearTimeout(autoSaveTimer);
-    autoSaveTimer = null;
+function createSaveQueue() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: { path: string; content: string } | null = null;
+  let writing: Promise<boolean> | null = null;
+
+  async function flush(): Promise<boolean> {
+    clearTimeout(timer);
+    while (writing) {
+      if (!(await writing)) return false;
+    }
+    if (!pending) return true;
+    const edit = pending;
+    useWorkspaceStore.setState({ saveStatus: 'saving' });
+    writing = invokeWriteFile(edit.path, edit.content)
+      .then(() => {
+        if (pending === edit) pending = null;
+        return true;
+      })
+      .catch((err) => {
+        useWorkspaceStore.setState({
+          errorMessage: err instanceof Error ? err.message : 'Auto-save failed',
+        });
+        return false;
+      })
+      .finally(() => {
+        writing = null;
+        useWorkspaceStore.setState({ saveStatus: hasPendingEdits() ? 'unsaved' : 'saved' });
+      });
+    return writing;
   }
+
+  return {
+    hasPending: () => pending !== null,
+    flush,
+    schedule(path: string, content: string) {
+      clearTimeout(timer);
+      pending = { path, content };
+      useWorkspaceStore.setState({ saveStatus: 'unsaved' });
+      timer = setTimeout(() => void flush(), AUTO_SAVE_DEBOUNCE_MS);
+    },
+  };
 }
 
-function cancelPendingSourceSave(): void {
-  if (sourceSaveTimer !== null) {
-    clearTimeout(sourceSaveTimer);
-    sourceSaveTimer = null;
+const notes = createSaveQueue();
+const sources = createSaveQueue();
+const hasPendingEdits = () => notes.hasPending() || sources.hasPending();
+
+async function saveBeforeSwitch() {
+  // An edit can arrive while IPC is in flight. Never replace a dirty buffer.
+  while (hasPendingEdits()) {
+    if (!(await sources.flush()) || !(await notes.flush())) return false;
   }
+  return true;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -175,12 +214,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   openFolderPath: async (path: string) => {
-    cancelPendingAutoSave();
-    cancelPendingSourceSave();
+    if (!(await saveBeforeSwitch())) return;
     await invokeStopWatching();
 
     try {
       const tree = await invokeOpenWorkspaceFolder(path);
+      if (hasPendingEdits()) return;
       const firstFile = tree.files[0] ?? null;
 
       set({
@@ -217,8 +256,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const target = state.files.find((f) => f.id === fileId);
     if (!target) return;
 
-    cancelPendingAutoSave();
-    cancelPendingSourceSave();
+    if (!(await saveBeforeSwitch())) return;
 
     if (state.isDemoWorkspace) {
       const prevId = state.activeFileId;
@@ -242,6 +280,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       const payload = await invokeReadFile(target.path);
+      if (hasPendingEdits() || get().activeFileId !== state.activeFileId) return;
       set({
         activeFileId: target.id,
         saveStatus: 'saved',
@@ -275,7 +314,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
 
     if (state.isDemoWorkspace || !state.rootPath) {
-      cancelPendingAutoSave();
       const prevId = state.activeFileId;
       if (prevId) {
         demoBuffers[prevId] = useEditorStore.getState().documentText;
@@ -345,6 +383,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     try {
+      if (state.activeFileId === fileId && !(await saveBeforeSwitch())) return;
       const updated = await invokeRenameOrDeleteNote(
         target.path,
         'rename',
@@ -395,10 +434,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!target) return;
 
     const wasActive = state.activeFileId === fileId;
-    if (wasActive) {
-      cancelPendingAutoSave();
-      cancelPendingSourceSave();
-    }
+    if (wasActive && !(await saveBeforeSwitch())) return;
 
     if (!state.isDemoWorkspace) {
       try {
@@ -440,7 +476,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const active = state.getActiveFile();
     if (!active) return;
 
-    cancelPendingSourceSave();
+    if (!(await sources.flush())) return;
 
     if (!sourcePath) {
       await invokeStopWatching();
@@ -517,24 +553,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
-    cancelPendingAutoSave();
-    const targetPath = active.path;
-
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      set({ saveStatus: 'saving' });
-      void invokeWriteFile(targetPath, content)
-        .then(() => {
-          set({ saveStatus: 'saved' });
-        })
-        .catch((err) => {
-          set({
-            saveStatus: 'unsaved',
-            errorMessage:
-              err instanceof Error ? err.message : 'Auto-save failed',
-          });
-        });
-    }, AUTO_SAVE_DEBOUNCE_MS);
+    notes.schedule(active.path, content);
   },
 
   updateWatchedSourceContent: (content: string) => {
@@ -548,19 +567,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
-    cancelPendingSourceSave();
-    const targetSourcePath = state.watchedSourcePath;
-    sourceSaveTimer = setTimeout(() => {
-      sourceSaveTimer = null;
-      void invokeWriteFile(targetSourcePath, content).catch((err) => {
-        set({
-          errorMessage:
-            err instanceof Error
-              ? err.message
-              : `Failed to save ${state.watchedSourceName ?? 'source file'}`,
-        });
-      });
-    }, AUTO_SAVE_DEBOUNCE_MS);
+    sources.schedule(state.watchedSourcePath, content);
   },
 
   applySourceFileUpdate: async (payload: SourceFileUpdatedEvent) => {
