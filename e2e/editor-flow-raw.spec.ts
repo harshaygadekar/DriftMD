@@ -306,8 +306,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
       await expect(copyBtn).toHaveAttribute('aria-label', 'Copied code');
       await expect(copyBtn).toContainText('Copied');
 
-      const copiedColor = await copyBtn.evaluate((el) => window.getComputedStyle(el).color);
-      expect(rgbToHex(copiedColor)).toBe('#6ea89e');
+      await expect(copyBtn).toHaveCSS('color', 'rgb(110, 168, 158)');
 
       // Reverts back after ~1.5s.
       await expect(copyBtn).toHaveAttribute('aria-label', 'Copy code', { timeout: 3000 });
