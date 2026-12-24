@@ -70,7 +70,7 @@ export const StatusBar: React.FC = () => {
 
   return (
     <>
-      <footer
+      <footer className="drift-status"
         style={{
           height: 28,
           minHeight: 28,

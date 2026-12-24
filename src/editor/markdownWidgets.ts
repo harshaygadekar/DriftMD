@@ -10,6 +10,7 @@ import {
 
 interface MdastNode {
   type: string;
+  position?: { start: { line: number; offset: number }; end: { offset: number } };
   value?: string;
   depth?: number;
   lang?: string | null;
@@ -54,6 +55,23 @@ export function sanitizeUrl(rawUrl: string | undefined | null): string | null {
 }
 
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+function headingText(node: MdastNode): string {
+  return node.value ?? node.children?.map(headingText).join('') ?? '';
+}
+
+export function documentOutline(markdown: string) {
+  const entries: { level: number; line: number; title: string }[] = [];
+  function visit(node: MdastNode) {
+    if (node.type === 'heading' && node.position) {
+      entries.push({ level: node.depth ?? 1, line: node.position.start.line, title: headingText(node) || 'Untitled' });
+    } else {
+      node.children?.forEach(visit);
+    }
+  }
+  visit(markdownParser.parse(markdown) as unknown as MdastNode);
+  return entries;
+}
 
 const COPY_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
@@ -247,6 +265,7 @@ function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | n
     case 'heading': {
       const depth = Math.min(6, Math.max(1, node.depth ?? 2));
       const el = document.createElement(`h${depth}`);
+      if (node.position) el.dataset.headingLine = String(node.position.start.line);
       renderInlineChildren(el, node.children);
       return el;
     }
@@ -308,6 +327,24 @@ function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | n
   }
 }
 
+// Before auto-format fences a pasted script, Markdown consumes escapes such as
+// \. in bare regex assignments. Keep those lines literal, not ordinary prose.
+function preserveRegexLiterals(node: MdastNode, markdown: string) {
+  if (node.type === 'table') return;
+  if (node.type === 'text' && node.value?.includes('=') && node.position) {
+    const original = markdown.slice(node.position.start.offset, node.position.end.offset);
+    if (!original.includes('\\')) return;
+    const lines = original.split(/\r?\n/);
+    node.value = node.value.split('\n').map((line, i) => {
+      const raw = lines[i]?.trimStart();
+      return raw && /^(?:(?:const|let|var)\s+)?[\w$]+\s*=\s*\/.+\/[dgimsuvy]*;?\s*$/.test(raw)
+        ? raw : line;
+    }).join('\n');
+  } else {
+    node.children?.forEach((child) => preserveRegexLiterals(child, markdown));
+  }
+}
+
 /**
  * Renders Markdown text into a clean editorial DOM tree bound to DriftMD's CSS tokens
  * and Shiki syntax highlighting. Shared by inline Flow widgets and Split live preview.
@@ -320,6 +357,7 @@ export function renderMarkdownToDom(
   article.className = 'drift-prose drift-settled-article';
 
   const tree = markdownParser.parse(markdown) as unknown as MdastNode;
+  if (markdown.includes('\\')) preserveRegexLiterals(tree, markdown);
   for (const child of tree.children ?? []) {
     const el = renderBlockNode(child, themeMode);
     if (el) article.appendChild(el);

@@ -1,3 +1,4 @@
+import type { EditorView } from '@codemirror/view';
 import React, { useEffect, useRef } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
@@ -12,7 +13,8 @@ import { Titlebar } from './components/Titlebar';
 import { WindowResizeHandles } from './components/WindowResizeHandles';
 import { useEditorStore } from './store/editorStore';
 import { SPLIT_AUTO_COLLAPSE_WIDTH, useUiStore } from './store/uiStore';
-import { useWorkspaceStore } from './store/workspaceStore';
+import { flushPendingEdits, useWorkspaceStore } from './store/workspaceStore';
+import { getTauriWindow } from './utils/tauriWindow';
 import { applyDocumentTheme, driftTheme } from './theme/driftTheme';
 import { listenSourceFileUpdated } from './utils/tauriIpc';
 
@@ -24,6 +26,13 @@ function isFormInputTarget(target: EventTarget | null): boolean {
 }
 
 export const App: React.FC = () => {
+  const editorRef = useRef<EditorView | null>(null);
+  useEffect(() => {
+    const listener = getTauriWindow().then((win) => win?.onCloseRequested(async (event) => {
+      if (!(await flushPendingEdits())) event.preventDefault();
+    }));
+    return () => { void listener.then((unlisten) => unlisten?.()); };
+  }, []);
   const themeMode = useUiStore((s) => s.themeMode);
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
@@ -229,8 +238,8 @@ export const App: React.FC = () => {
             position: 'relative',
           }}
         >
-          <Sidebar />
-          <MainCanvas />
+          <Sidebar editorRef={editorRef} />
+          <MainCanvas editorRef={editorRef} />
         </Stack>
 
         <StatusBar />

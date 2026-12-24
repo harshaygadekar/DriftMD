@@ -1,6 +1,9 @@
+import type { EditorHandle } from '../editor/DriftCodeMirror';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText,
+  Waves,
+  Search,
   FolderOpen,
   Link2,
   Moon,
@@ -9,6 +12,9 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Outline } from './Outline';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -21,7 +27,7 @@ import {
 } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 
-export const Sidebar: React.FC = () => {
+export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const sidebarWidth = useUiStore((s) => s.sidebarWidth);
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
@@ -40,6 +46,11 @@ export const Sidebar: React.FC = () => {
   const createNewNote = useWorkspaceStore((s) => s.createNewNote);
   const renameNote = useWorkspaceStore((s) => s.renameNote);
   const deleteNote = useWorkspaceStore((s) => s.deleteNote);
+
+  const [filter, setFilter] = useState('');
+  const query = filter.trim().toLowerCase();
+  const matches = files.filter((file) => file.name.toLowerCase().includes(query));
+  useEffect(() => setFilter(''), [folderName, activeFileId]);
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
@@ -206,55 +217,52 @@ export const Sidebar: React.FC = () => {
             overflow: 'hidden',
           }}
         >
-          {/* 38px header */}
-          <Stack
-            direction="horizontal"
-            hAlign="between"
-            vAlign="center"
-            paddingInlineStart={3}
-            paddingInlineEnd={1.5}
-            style={{
-              height: 38,
-              minHeight: 38,
-              borderBottom: '1px solid var(--border-subtle)',
-              flexShrink: 0,
-            }}
-          >
-            <span
-              title={folderName}
-              style={{
-                fontSize: 12.5,
-                fontWeight: 500,
-                color: 'var(--text-secondary)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                minWidth: 0,
-              }}
-            >
-              {folderName}
-            </span>
-
-            <Stack direction="horizontal" vAlign="center" gap={0.5} style={{ flexShrink: 0 }}>
+          <Stack padding={3} gap={3} style={{ flexShrink: 0 }}>
+            <Stack direction="horizontal" vAlign="center" gap={2}>
+              <Waves size={23} color="var(--accent-sage)" />
+              <strong className="drift-brand">DriftMD</strong>
               <IconButton
                 label="Open folder"
-                icon={<FolderOpen size={13} strokeWidth={1.75} />}
+                icon={<FolderOpen size={16} />}
                 variant="ghost"
                 size="sm"
-                tooltip="Open folder (Ctrl+O)"
+                tooltip="Open a folder · Ctrl+O"
                 onClick={() => void openFolderDialog()}
               />
-              <IconButton
-                label="New note"
-                icon={<Plus size={14} strokeWidth={1.75} />}
-                variant="ghost"
-                size="sm"
-                tooltip="New note"
-                onClick={() => {
-                  setCreatingNote(true);
-                  setNewNoteName('');
-                }}
-              />
+            </Stack>
+            <Button
+              label="New note"
+              variant="primary"
+              icon={<Plus size={16} />}
+              width="100%"
+              size="sm"
+              onClick={() => {
+                setFilter('');
+                setCreatingNote(true);
+                setNewNoteName('');
+                newInputRef.current?.focus();
+              }}
+            />
+            <TextInput
+              label="Filter notes"
+              isLabelHidden
+              placeholder="Filter notes…"
+              startIcon={<Search size={14} />}
+              value={filter}
+              onChange={setFilter}
+              size="sm"
+              hasClear
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setFilter('');
+                if (event.key === 'Enter' && matches.length && !event.nativeEvent.isComposing) {
+                  void selectFile(matches[0].id);
+                  setFilter('');
+                }
+              }}
+            />
+            <Stack direction="horizontal" gap={2} vAlign="center">
+              <strong className="drift-section-label" title={folderName}>{folderName}</strong>
+              <Text type="supporting" aria-live="polite">{matches.length}</Text>
             </Stack>
           </Stack>
 
@@ -333,7 +341,14 @@ export const Sidebar: React.FC = () => {
               </Stack>
             ) : null}
 
-            {files.map((file) => {
+            {files.length > 0 && !matches.length && (
+              <Stack padding={2} gap={2}>
+                <Text type="supporting">No matching notes</Text>
+                <Button label="Clear filter" size="sm" variant="secondary" onClick={() => setFilter('')} />
+              </Stack>
+            )}
+
+            {matches.map((file) => {
               const isActive = file.id === activeFileId;
               const isHovered = hoveredId === file.id;
               const isFocusedWithin = focusedRowId === file.id;
@@ -396,11 +411,11 @@ export const Sidebar: React.FC = () => {
                   }}
                   style={{
                     width: '100%',
-                    height: 30,
-                    minHeight: 30,
+                    height: 32,
+                    minHeight: 32,
                     borderRadius: 6,
                     background: isActive
-                      ? 'var(--surface-active-item)'
+                      ? 'var(--accent-sage-soft)'
                       : showActions
                         ? 'var(--surface-hover)'
                         : 'transparent',
@@ -444,24 +459,9 @@ export const Sidebar: React.FC = () => {
                     }}
                   >
                     {isActive ? (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          background: 'var(--accent-sage)',
-                          marginLeft: 4,
-                          marginRight: 4,
-                          flexShrink: 0,
-                        }}
-                      />
+                      <Text aria-hidden="true" className="drift-active-dot"> </Text>
                     ) : (
-                      <FileText
-                        size={13}
-                        strokeWidth={1.65}
-                        style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}
-                      />
+                      <FileText size={15} style={{ flexShrink: 0 }} />
                     )}
 
                     <span
@@ -549,6 +549,24 @@ export const Sidebar: React.FC = () => {
               );
             })}
           </nav>
+
+          {sidebarOpen && activeFileId && (
+            <Outline key={activeFileId} editorRef={editorRef} />
+          )}
+
+          {isDemoWorkspace && (
+            <Stack className="drift-demo" padding={3} gap={1}>
+              <svg className="drift-waves" viewBox="0 0 220 40" aria-hidden="true">
+                {Array.from({ length: 10 }, (_, i) => (
+                  <path key={i} d={`M-5 ${12+i*3} C65 ${-20+i*5} 90 ${65-i*3} 150 ${24+i} S206 ${8+i*2} 230 ${4+i*3}`} />
+                ))}
+              </svg>
+              <Text type="label">Trying DriftMD?</Text>
+              <Text type="supporting">Demo notes reset on restart. Open a folder to save your work.</Text>
+              <Button label="Choose local folder" variant="secondary" size="sm"
+                icon={<FolderOpen size={14} />} onClick={() => void openFolderDialog()} />
+            </Stack>
+          )}
 
           {/* Pinned 40px footer */}
           <footer

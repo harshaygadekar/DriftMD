@@ -18,7 +18,7 @@ import { Stack } from '@astryxdesign/core/Stack';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore, type ViewMode } from '../store/uiStore';
-import { useWorkspaceStore } from '../store/workspaceStore';
+import { flushPendingEdits, useWorkspaceStore } from '../store/workspaceStore';
 import {
   closeWindow,
   minimizeWindow,
@@ -376,7 +376,9 @@ export const Titlebar: React.FC = () => {
             className="drift-win-btn drift-win-btn--close"
             aria-label="Close window"
             title="Close window"
-            onClick={() => void closeWindow()}
+            onClick={async () => {
+              if (await flushPendingEdits()) await closeWindow();
+            }}
           >
             <X size={14} strokeWidth={1.6} />
           </button>

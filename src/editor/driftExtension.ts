@@ -13,6 +13,7 @@ import {
   Decoration,
   EditorView,
   highlightActiveLine,
+  lineNumbers,
   ViewPlugin,
   keymap,
   type DecorationSet,
@@ -593,7 +594,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       ]),
     );
 
-    extensions.push(highlightActiveLine(), rawActionsPlugin, rawKeymap, keymap.of([...defaultKeymap, ...historyKeymap]));
+    extensions.push(lineNumbers(), highlightActiveLine(), rawActionsPlugin, rawKeymap, keymap.of([...defaultKeymap, ...historyKeymap]));
     return extensions;
   }
 

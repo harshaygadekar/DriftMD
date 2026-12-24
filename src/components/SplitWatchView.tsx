@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link2, Unlink } from 'lucide-react';
+import { Link2, Unlink, FileCode2, BookOpen } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
 import { renderMarkdownToDom } from '../editor/markdownWidgets';
 import {
@@ -319,6 +319,7 @@ export const SplitWatchView: React.FC = () => {
 
   return (
     <main
+      className="drift-comparison"
       ref={splitContainerRef}
       style={{
         flex: 1,
@@ -359,6 +360,7 @@ export const SplitWatchView: React.FC = () => {
           }}
         >
           <Stack direction="horizontal" vAlign="center" gap={2} style={{ minWidth: 0 }}>
+            <FileCode2 size={16} aria-hidden="true" />
             <span
               aria-hidden="true"
               style={{
@@ -615,8 +617,10 @@ export const SplitWatchView: React.FC = () => {
             flexShrink: 0,
           }}
         >
+          <BookOpen size={16} aria-hidden="true" />
           <span
             style={{
+              flex: 1,
               color: 'var(--text-primary)',
               fontWeight: 500,
               overflow: 'hidden',

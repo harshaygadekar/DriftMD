@@ -1,20 +1,23 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { BookOpen, FileCode2 } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
-import { DriftCodeMirror } from '../editor/DriftCodeMirror';
+import { DriftCodeMirror, type EditorHandle } from '../editor/DriftCodeMirror';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { SplitWatchView } from './SplitWatchView';
+import { Starters, WritingTools } from './WritingTools';
 
 const scrollPositionByFile = new Map<string, number>();
 
-export const MainCanvas: React.FC = () => {
+export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
   const themeMode = useUiStore((s) => s.themeMode);
   const viewMode = useUiStore((s) => s.viewMode);
 
   const documentText = useEditorStore((s) => s.documentText);
   const setDocumentText = useEditorStore((s) => s.setDocumentText);
   const activeFileId = useWorkspaceStore((s) => s.activeFileId);
+  const filename = useWorkspaceStore((s) => s.getActiveFile()?.name);
   const scheduleAutoSave = useWorkspaceStore((s) => s.scheduleAutoSave);
 
   const mainRef = useRef<HTMLElement | null>(null);
@@ -102,6 +105,15 @@ export const MainCanvas: React.FC = () => {
     };
   }, [viewMode, fileKey]);
 
+  if (!activeFileId) {
+    return (
+      <main className="drift-empty">
+        <h1>Your first note starts here</h1>
+        <p>Choose New note in the sidebar to start writing.</p>
+      </main>
+    );
+  }
+
   if (viewMode === 'split') {
     return <SplitWatchView />;
   }
@@ -119,37 +131,53 @@ export const MainCanvas: React.FC = () => {
 
   // Flow & Raw Modes — unified live CodeMirror 6 engine synced to documentText + 500ms auto-save
   return (
-    <main
-      ref={mainRef}
-      onScroll={handleScroll}
-      style={{
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-        height: '100%',
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        background: 'var(--surface-canvas)',
-      }}
-    >
-      <Stack
-        direction="vertical"
+    <Stack style={{ flex: 1, minWidth: 0 }}>
+      <WritingTools editorRef={editorRef} />
+      <main
+        ref={mainRef}
+        onScroll={handleScroll}
+        onPointerDownCapture={() => {
+          const ui = useUiStore.getState();
+          if (ui.rhythmPopoverOpen) ui.setRhythmPopoverOpen(false);
+        }}
         style={{
-          maxWidth: 720,
-          width: '100%',
-          minHeight: '100%',
-          margin: '0 auto',
-          padding: '44px 40px 140px',
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          height: '100%',
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          background: 'var(--surface-shell)',
         }}
       >
-        <DriftCodeMirror
-          mode={viewMode === 'raw' ? 'raw' : 'flow'}
-          fileId={activeFileId || null}
-          value={documentText}
-          themeMode={themeMode}
-          onChange={handleEditorChange}
-        />
-      </Stack>
-    </main>
+        <Stack
+          className={viewMode === 'raw' ? 'drift-sheet drift-source' : 'drift-sheet'}
+          direction="vertical"
+          style={{
+            maxWidth: viewMode === 'raw' ? '68rem' : '52rem',
+            width: '100%',
+            minHeight: 'calc(100% - 3rem)',
+            margin: '1.5rem auto',
+            padding: '2rem clamp(1rem, 5vw, 4rem) 8rem',
+          }}
+        >
+          <Stack direction="horizontal" vAlign="center" gap={2} className="drift-sheet-label">
+            {viewMode === 'raw' ? <FileCode2 size={16} /> : <BookOpen size={16} />}
+            {viewMode === 'raw' ? 'Markdown source' : 'Notebook'} · {filename}
+          </Stack>
+          <DriftCodeMirror
+            editorRef={editorRef}
+            mode={viewMode === 'raw' ? 'raw' : 'flow'}
+            fileId={activeFileId || null}
+            value={documentText}
+            themeMode={themeMode}
+            onChange={handleEditorChange}
+          />
+          {viewMode === 'flow' && documentText.length < 512 && /^(?:# [^\n]*)?\s*$/.test(documentText) && (
+            <Starters editorRef={editorRef} />
+          )}
+        </Stack>
+      </main>
+    </Stack>
   );
 };

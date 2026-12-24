@@ -111,7 +111,7 @@ export const SettingsDrawer: React.FC = () => {
       onOpenChange={setSettingsOpen}
       label="DriftMD Settings"
       side="end"
-      width={380}
+      width={510}
       padding={0}
       purpose="info"
     >
@@ -134,7 +134,7 @@ export const SettingsDrawer: React.FC = () => {
               <h2
                 style={{
                   margin: 0,
-                  fontSize: 16,
+                  fontSize: '1.5rem',
                   fontWeight: 600,
                   lineHeight: 1.3,
                   color: 'var(--text-primary)',
@@ -151,6 +151,16 @@ export const SettingsDrawer: React.FC = () => {
               >
                 Local-first preferences and auto-format rhythm
               </span>
+              <nav className="drift-settings-nav" aria-label="Settings sections">
+                {['Appearance', 'Rhythm', 'Engine', 'Keys'].map((section) => (
+                  <Button key={section} size="sm" variant="ghost" label={section}
+                    onClick={() => {
+                      const target = document.getElementById('settings-' + section);
+                      target?.focus({ preventScroll: true });
+                      target?.scrollIntoView({ block: 'start' });
+                    }} />
+                ))}
+              </nav>
             </Stack>
             <IconButton
               label="Close settings"
@@ -169,7 +179,7 @@ export const SettingsDrawer: React.FC = () => {
               style={{ color: 'var(--text-primary)', paddingBottom: 16 }}
             >
               {/* 1. Appearance & Workspace Layout */}
-              <Stack direction="vertical" gap={3}>
+              <Stack className="drift-preference" id="settings-Appearance" tabIndex={-1} direction="vertical" gap={3}>
                 <span
                   style={{
                     fontSize: 11.5,
@@ -224,13 +234,9 @@ export const SettingsDrawer: React.FC = () => {
                 </Stack>
               </Stack>
 
-              <span
-                aria-hidden="true"
-                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
-              />
 
               {/* 2. Auto-Format Rhythm */}
-              <Stack direction="vertical" gap={3}>
+              <Stack className="drift-preference" id="settings-Rhythm" tabIndex={-1} direction="vertical" gap={3}>
                 <span
                   style={{
                     fontSize: 11.5,
@@ -370,13 +376,9 @@ export const SettingsDrawer: React.FC = () => {
                 </Stack>
               </Stack>
 
-              <span
-                aria-hidden="true"
-                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
-              />
 
               {/* 3. Conversion Engine */}
-              <Stack direction="vertical" gap={3}>
+              <Stack className="drift-preference" id="settings-Engine" tabIndex={-1} direction="vertical" gap={3}>
                 <span
                   style={{
                     fontSize: 11.5,
@@ -478,13 +480,9 @@ export const SettingsDrawer: React.FC = () => {
                 </Stack>
               </Stack>
 
-              <span
-                aria-hidden="true"
-                style={{ height: 1, background: 'var(--border-subtle)', width: '100%' }}
-              />
 
               {/* 4. Keyboard Shortcuts */}
-              <Stack direction="vertical" gap={2}>
+              <Stack className="drift-preference" id="settings-Keys" tabIndex={-1} direction="vertical" gap={2}>
                 <span
                   style={{
                     fontSize: 11.5,
