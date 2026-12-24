@@ -640,12 +640,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     const editor = useEditorStore.getState();
-    if (!payload.convertedMarkdown.trim()) return;
-    if (editor.pauseLocked) {
-      editor.showStatusNote(`Auto-sync paused for ${state.watchedSourceName ?? 'source'}`);
+    if (!payload.convertedMarkdown.trim() || editor.pauseLocked ||
+        !editor.autoFormatEnabled || editor.isManualMode) {
+      pendingPreview = null;
+      if (editor.pauseLocked) {
+        editor.showStatusNote(`Auto-sync paused for ${state.watchedSourceName ?? 'source'}`);
+      }
       return;
     }
-    if (!editor.autoFormatEnabled || editor.isManualMode) return;
     let markdown = payload.convertedMarkdown;
     let note = `Synced from ${state.watchedSourceName ?? 'source'}`;
     if (editor.engineMode === 'local_ollama') {
