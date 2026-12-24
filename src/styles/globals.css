@@ -9,6 +9,15 @@
 @import "@astryxdesign/core/tailwind-theme.css";
 @import "tailwindcss/utilities.css" layer(utilities);
 
+/* Fontsource Variable DM Sans 5.2.5, Latin subset (SIL OFL 1.1). */
+@font-face {
+  font-family: 'DM Sans';
+  src: url('/fonts/dm-sans.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
 /* Dark Stone (Default) */
 :root,
 [data-theme="dark"] {
@@ -47,7 +56,7 @@
   --shadow-palette: 0 20px 56px rgba(0, 0, 0, 0.62);
 
   /* Typography stacks */
-  --font-sans: 'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif;
+  --font-sans: 'DM Sans', 'Segoe UI Variable', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Geist Mono', 'Cascadia Code', monospace;
 
   /* Z-Index Scale */
@@ -1168,9 +1177,9 @@
 }
 .drift-sheet .drift-prose h1,
 .drift-comparison .drift-prose h1 {
-  font-family: Georgia, 'Liberation Serif', serif;
+  font-family: var(--font-sans);
   font-size: clamp(2rem, 3vw, 2.7rem);
-  letter-spacing: -.035em;
+  letter-spacing: -.04em;
   line-height: 1.12;
   padding-bottom: 1.25rem;
 }

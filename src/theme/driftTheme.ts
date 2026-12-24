@@ -88,8 +88,8 @@ export const driftTheme = defineTheme({
     '--focus-outline-offset': '2px',
     '--shadow-med': [light.shadowPopover, dark.shadowPopover],
     '--shadow-high': [light.shadowPalette, dark.shadowPalette],
-    '--font-family-body': "'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif",
-    '--font-family-heading': "'Inter', 'Geist', 'Segoe UI Variable', system-ui, sans-serif",
+    '--font-family-body': 'var(--font-sans)',
+    '--font-family-heading': 'var(--font-sans)',
     '--font-family-code': "'JetBrains Mono', 'Geist Mono', 'Cascadia Code', monospace",
   },
   localTokens: {

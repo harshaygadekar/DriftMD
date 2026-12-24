@@ -227,7 +227,11 @@ test.describe('Themes, Flat Matte Surfaces, Typography, Markdown & Accessibility
 
     // THEME-07: font stacks & contextual ligatures
     const bodyFont = (await getComputedSnapshot(prose.first(), ['font-family']))['font-family'];
-    expect(bodyFont).toMatch(/Inter|Geist|Segoe UI Variable|system-ui/i);
+    expect(bodyFont).toMatch(/^"?DM Sans/);
+    expect(await page.evaluate(async () => {
+      const faces = await document.fonts.load('600 32px "DM Sans"');
+      return faces.some((face) => face.status === 'loaded');
+    })).toBe(true);
 
     const codePre = canvas.codeCards(page).first().locator('pre').first();
     const codeSnap = await getComputedSnapshot(codePre, ['font-family', 'font-variant-ligatures']);
