@@ -1152,3 +1152,69 @@
 @media (max-height: 42rem) {
   .drift-sidebar .drift-demo { display: none; }
 }
+
+.drift-sheet {
+  background: var(--surface-canvas);
+  border: thin solid var(--border-subtle);
+  border-radius: 1rem;
+}
+.drift-sheet-label {
+  color: var(--accent-sage);
+  font-size: .72rem;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  margin-bottom: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.drift-sheet .drift-prose h1,
+.drift-comparison .drift-prose h1 {
+  font-family: Georgia, 'Liberation Serif', serif;
+  font-size: clamp(2rem, 3vw, 2.7rem);
+  letter-spacing: -.035em;
+  line-height: 1.12;
+  padding-bottom: 1.25rem;
+}
+.drift-sheet .drift-prose h2 { margin-top: 1rem; }
+.drift-source .cm-gutters {
+  color: var(--text-secondary);
+  background: transparent;
+  border-right: thin solid var(--border-subtle);
+  margin-right: 1rem;
+  padding-right: .75rem;
+}
+.drift-starters {
+  border-top: thin dashed var(--border-strong);
+  margin-top: 1rem;
+}
+.drift-starters > button { align-self: flex-start; }
+.drift-starters > :last-child { flex-wrap: wrap; }
+.drift-starters > :last-child button {
+  flex: 1 1 9rem;
+  height: 7rem;
+  border-radius: .8rem;
+  background: var(--accent-sage-soft);
+  border: thin solid var(--accent-sage-border);
+}
+.drift-starters button svg,
+.drift-comparison section > :first-child svg { color: var(--accent-sage); }
+.drift-starters > :last-child button:hover { border-color: var(--accent-sage); }
+.drift-status button, .drift-status button * { font-size: inherit; }
+.drift-comparison > section { border-radius: .85rem; border: thin solid var(--border-subtle); }
+.drift-comparison { padding: .75rem; gap: .25rem; }
+.drift-comparison > section > :first-child {
+  min-height: 3rem !important;
+  background: var(--accent-sage-soft);
+  gap: .5rem;
+}
+.drift-settings-nav { display: flex; flex-wrap: wrap; margin-top: .65rem; }
+.drift-settings-nav button { color: var(--accent-sage); }
+.drift-preference {
+  padding: 1.25rem;
+  background: var(--surface-canvas);
+  border: thin solid var(--border-subtle);
+  border-radius: .85rem;
+  scroll-margin-top: 1rem;
+}
+.drift-preference:focus { outline: thin solid var(--accent-sage); }
+.drift-preference > :first-child { color: var(--accent-sage) !important; }
+.drift-sheet:has(.drift-starters) :is(.drift-cm-host, .cm-editor) { min-height: 9rem; }

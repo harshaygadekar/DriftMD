@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { BookOpen, FileCode2 } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
 import { DriftCodeMirror, type EditorHandle } from '../editor/DriftCodeMirror';
 import { useEditorStore } from '../store/editorStore';
@@ -16,6 +17,7 @@ export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
   const documentText = useEditorStore((s) => s.documentText);
   const setDocumentText = useEditorStore((s) => s.setDocumentText);
   const activeFileId = useWorkspaceStore((s) => s.activeFileId);
+  const filename = useWorkspaceStore((s) => s.getActiveFile()?.name);
   const scheduleAutoSave = useWorkspaceStore((s) => s.scheduleAutoSave);
 
   const mainRef = useRef<HTMLElement | null>(null);
@@ -141,22 +143,24 @@ export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
           height: '100%',
           overflowY: 'auto',
           overflowX: 'hidden',
-          background: 'var(--surface-canvas)',
+          background: 'var(--surface-shell)',
         }}
       >
         <Stack
+          className={viewMode === 'raw' ? 'drift-sheet drift-source' : 'drift-sheet'}
           direction="vertical"
           style={{
-            maxWidth: 720,
+            maxWidth: viewMode === 'raw' ? '68rem' : '52rem',
             width: '100%',
-            minHeight: '100%',
-            margin: '0 auto',
-            padding: '2.5rem 2.5rem 8rem',
+            minHeight: 'calc(100% - 3rem)',
+            margin: '1.5rem auto',
+            padding: '2rem clamp(1rem, 5vw, 4rem) 8rem',
           }}
         >
-          {documentText.length < 512 && /^(?:# [^\n]*)?\s*$/.test(documentText) && (
-            <Starters editorRef={editorRef} />
-          )}
+          <Stack direction="horizontal" vAlign="center" gap={2} className="drift-sheet-label">
+            {viewMode === 'raw' ? <FileCode2 size={16} /> : <BookOpen size={16} />}
+            {viewMode === 'raw' ? 'Markdown source' : 'Notebook'} · {filename}
+          </Stack>
           <DriftCodeMirror
             editorRef={editorRef}
             mode={viewMode === 'raw' ? 'raw' : 'flow'}
@@ -165,6 +169,9 @@ export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
             themeMode={themeMode}
             onChange={handleEditorChange}
           />
+          {viewMode === 'flow' && documentText.length < 512 && /^(?:# [^\n]*)?\s*$/.test(documentText) && (
+            <Starters editorRef={editorRef} />
+          )}
         </Stack>
       </main>
     </Stack>

@@ -74,38 +74,27 @@ async function focusEditRawPillByKeyboard(pill: Locator): Promise<void> {
 
 test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
   test.describe('Flow Mode Canvas & Quiet Chrome (EDIT-01–EDIT-04)', () => {
-    test('renders flat matte canvas with no formatting toolbar, 720px centered measure, CM6 and Shiki', async ({
+    test('renders a centered writing sheet with Markdown tools, CM6 and Shiki', async ({
       page,
     }) => {
       const errors = trackErrors(page);
       await page.setViewportSize({ width: 1440, height: 900 });
       await waitForAppReady(page, { url: '/' });
 
-      // EDIT-01: flat canvas surface (#191918), zero gradients.
+      // EDIT-01: shell around the writing sheet, zero gradients.
       const mainStyles = await getComputedSnapshot(canvas.main(page), [
         'background-color',
         'background-image',
       ]);
-      expect(rgbToHex(mainStyles['background-color'])).toBe('#191918');
+      expect(rgbToHex(mainStyles['background-color'])).toBe('#141413');
       expect(mainStyles['background-image']).toBe('none');
 
-      // EDIT-02: quiet chrome — zero persistent formatting toolbar buttons.
-      const forbiddenToolbarLabels = [
-        'Bold',
-        'Italic',
-        'Underline',
-        'Strikethrough',
-        'H1',
-        'H2',
-        'Heading 1',
-        'Bullet list',
-        'Numbered list',
-      ];
-      for (const label of forbiddenToolbarLabels) {
-        await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+      const tools = page.getByRole('group', { name: 'Markdown tools' });
+      for (const label of ['Bold', 'Italic', 'Bullet list']) {
+        await expect(tools.getByRole('button', { name: label, exact: true })).toBeVisible();
       }
 
-      // EDIT-03: centered 720px measure and padding (44px 40px top/sides).
+      // EDIT-03: responsive inset on the centered sheet.
       const column = canvas.main(page).locator('> *').first();
       const colStyles = await getComputedSnapshot(column, [
         'max-width',
@@ -113,10 +102,10 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
         'padding-left',
         'padding-right',
       ]);
-      expect(parsePx(colStyles['max-width'])).toBe(720);
-      expect(parsePx(colStyles['padding-top'])).toBe(44);
-      expect(parsePx(colStyles['padding-left'])).toBe(40);
-      expect(parsePx(colStyles['padding-right'])).toBe(40);
+      expect(parsePx(colStyles['max-width'])).toBe(832);
+      expect(parsePx(colStyles['padding-top'])).toBe(32);
+      expect(parsePx(colStyles['padding-left'])).toBe(64);
+      expect(parsePx(colStyles['padding-right'])).toBe(64);
 
       const mainBox = await getBox(canvas.main(page));
       const colBox = await getBox(column);
@@ -315,7 +304,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
   });
 
   test.describe('Raw Mode & Cross-Mode Preservation (EDIT-14, EDIT-15)', () => {
-    test('renders centered 720px monospace Raw editor with muted Markdown punctuation', async ({
+    test('renders centered numbered monospace Raw editor with muted Markdown punctuation', async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -326,7 +315,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
 
       const column = canvas.main(page).locator('> *').first();
       const colStyles = await getComputedSnapshot(column, ['max-width']);
-      expect(parsePx(colStyles['max-width'])).toBe(720);
+      expect(parsePx(colStyles['max-width'])).toBe(1088);
 
       const cmStyles = await getComputedSnapshot(canvas.cmEditor(page), ['font-family', 'font-size']);
       expect(cmStyles['font-family'].toLowerCase()).toMatch(/jetbrains mono|geist mono|cascadia|monospace/);
@@ -425,7 +414,7 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
   });
 
   test.describe('Split Mode & Companion Linking (SPLIT-01–SPLIT-06, STATE-04)', () => {
-    test('renders 48/52 split proportions, 32px sub-headers, tabular line numbers, and zero syntax in raw comments', async ({
+    test('renders 48/52 split proportions, 48px sub-headers, tabular line numbers, and zero syntax in raw comments', async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -446,11 +435,11 @@ test.describe('DriftMD Editor — Flow, Raw & Split Modes', () => {
       expect(rightPct).toBeGreaterThanOrEqual(50);
       expect(rightPct).toBeLessThanOrEqual(54);
 
-      // SPLIT-03 & SPLIT-05: 32px sub-headers.
+      // SPLIT-03 & SPLIT-05: 48px sub-headers.
       const leftHeader = splitView.leftPane(page).locator('> div, > *').first();
       const rightHeader = splitView.rightPane(page).locator('> div, > *').first();
-      expect((await getBox(leftHeader)).height).toBeCloseTo(32, 0);
-      expect((await getBox(rightHeader)).height).toBeCloseTo(32, 0);
+      expect((await getBox(leftHeader)).height).toBeCloseTo(48, 0);
+      expect((await getBox(rightHeader)).height).toBeCloseTo(48, 0);
       await expect(leftHeader).toContainText('patterns.js · Linked');
       await expect(leftHeader).toContainText('UTF-8 · LF');
       await expect(rightHeader).toContainText('patterns.md');

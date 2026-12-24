@@ -55,8 +55,10 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
     // Place initial cursor inside the last block (active raw block) in Flow mode so
     // settled Markdown renders above and the active raw block sits recessed below on load.
     const blocks = findBlocks(docText);
-    const initialAnchor =
-      mode === 'flow' && blocks.length > 0
+    const titleOnly = mode === 'flow' && /^# [^\n]+\n\n$/.test(docText);
+    const initialAnchor = titleOnly
+      ? docText.length
+      : mode === 'flow' && blocks.length > 0
         ? blocks[blocks.length - 1].to
         : 0;
 

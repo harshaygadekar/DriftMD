@@ -113,11 +113,21 @@ const starters = [
 
 export function Starters({ editorRef }: EditorHandle) {
   return (
-    <Stack gap={2} paddingBlock={4}>
-      <Text type="supporting">Start typing or choose a layout</Text>
+    <Stack className="drift-starters" gap={4} paddingBlock={4}>
+      <Button label="Start writing" icon={<Feather size={16} />} variant="ghost"
+        onClick={() => {
+          const view = editorRef.current;
+          if (!view) return;
+          const end = view.state.doc.length;
+          if (end && !view.state.doc.toString().endsWith('\n\n')) {
+            insert(view, end, end, '\n\n', end + 2);
+          } else view.dispatch({ selection: { anchor: end } });
+          view.focus();
+        }} />
+      <Text type="supporting">Or start with a layout</Text>
       <Stack direction="horizontal" gap={2}>
         {starters.map(([label, Icon, template]) => (
-          <Button key={label} size="sm" label={label} icon={<Icon size={14} />} variant="secondary"
+          <Button key={label} size="lg" label={label} icon={<Icon size={21} />} variant="secondary"
             onClick={() => {
               const view = editorRef.current;
               if (!view) return;
