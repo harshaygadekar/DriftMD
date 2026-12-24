@@ -659,3 +659,12 @@ fn ollama_rejects_dropped_lines_and_rewritten_snippets() {
     assert!(validate_polish(note, &note.replace("question\n", "")).is_err());
     assert!(validate_polish(note, note).is_ok());
 }
+
+#[test]
+fn heading_conversion_preserves_fenced_template_literal() {
+    let code = "```js\nconst s = `first  \n\n\nlast`;\n```";
+    let note = format!("Layer 1: String Cleaning\n\n{code}");
+    let res = convert_block(&make_req(&note, Some("js"), ConversionConfig::default()));
+    assert!(res.changed);
+    assert!(res.markdown.ends_with(code));
+}
