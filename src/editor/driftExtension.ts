@@ -811,8 +811,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
     public performForceConvert(): void {
       const docText = this.view.state.doc.toString();
-      const activeBlock = this.pending ?? findBlockAtPos(docText, this.view.state.selection.main.head);
-      if (!activeBlock) return void this.performFormatDocument();
+      const activeBlock = findBlockAtPos(docText, this.view.state.selection.main.head);
+      if (!activeBlock) return;
       const snap = this.machine.forceConvert(activeBlock.id);
       this.pushIdleSnapshot(snap, true);
       if (snap.shouldConvert) {

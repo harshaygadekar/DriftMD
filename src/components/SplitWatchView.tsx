@@ -188,7 +188,7 @@ export const SplitWatchView: React.FC = () => {
       }
     };
     editor.registerEditorActions({
-      forceConvert: () => void format(),
+      forceConvert: () => editor.showStatusNote('Select a block in Flow or use Format note'),
       formatDocument: () => format(),
       undoFormat: () => {
         if (!undo || undo.after !== useEditorStore.getState().documentText) return false;
