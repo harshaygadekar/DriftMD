@@ -104,10 +104,21 @@ pub(super) fn validate_polish(raw_text: &str, output: &str) -> Result<String, St
     if !fenced_lines(raw_text).eq(fenced_lines(&cleaned)) {
         return Err("Ollama changed code".to_string());
     }
-    if cleaned.lines().filter(|l| !l.trim().is_empty()).count()
-        < raw_text.lines().filter(|l| !l.trim().is_empty()).count()
-    {
-        return Err("Ollama dropped lines".to_string());
+    // A short note can elicit entire invented sections. Compare each line so
+    // unchanged code cannot mask a large rewrite, ignoring Markdown punctuation.
+    let mut output_lines = cleaned.lines().filter(|line| !line.trim().is_empty());
+    let content_len = |line: &str| line.chars().filter(|c| c.is_alphanumeric()).count();
+    for original in raw_text.lines().filter(|line| !line.trim().is_empty()) {
+        let Some(revised) = output_lines.next() else {
+            return Err("Ollama dropped lines".to_string());
+        };
+        let before = content_len(original);
+        if before.abs_diff(content_len(revised)) > (before / 2).max(8) {
+            return Err("Ollama rewrote too much text".to_string());
+        }
+    }
+    if output_lines.next().is_some() {
+        return Err("Ollama added lines".to_string());
     }
     Ok(cleaned)
 }
