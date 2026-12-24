@@ -88,7 +88,7 @@ test('a failed write keeps the edited note open until retry succeeds', async ({ 
 
 test('Flow opens the first note with its heading rendered after a delayed read', async ({ page }) => {
   await installTauriMock(page, {
-    files: { 'a.md': '# Heading\n\nLast paragraph' },
+    files: { 'a.md': '# Heading\r\n\r\nLast paragraph' },
     commandDelayMs: { read_file: 250 },
   });
   await page.goto('/');

@@ -28,10 +28,12 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
   editorRef: viewRef,
   mode,
   fileId = null,
-  value,
+  value: documentText,
   themeMode,
   onChange,
 }) => {
+  // Match CodeMirror's line endings before computing offsets or comparing external edits.
+  const value = documentText.replace(/\r\n?/g, '\n');
   const containerRef = useRef<HTMLElement | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
