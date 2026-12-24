@@ -123,6 +123,7 @@ const demoBuffers: Record<string, string> = { ...INITIAL_DEMO_CONTENTS };
 function createSaveQueue() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: { path: string; content: string } | null = null;
+  let saveError: string | null = null;
   let writing: Promise<boolean> | null = null;
 
   async function flush(): Promise<boolean> {
@@ -136,12 +137,16 @@ function createSaveQueue() {
     writing = invokeWriteFile(edit.path, edit.content)
       .then(() => {
         if (pending === edit) pending = null;
+        if (saveError && useWorkspaceStore.getState().errorMessage === saveError) {
+          useWorkspaceStore.getState().clearError();
+        }
+        saveError = null;
         return true;
       })
       .catch((err) => {
-        useWorkspaceStore.setState({
-          errorMessage: err instanceof Error ? err.message : 'Auto-save failed',
-        });
+        const reason = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+        saveError = `Not saved: ${reason || edit.path}. Check write permissions and free space, then edit or close again to retry.`;
+        useWorkspaceStore.setState({ errorMessage: saveError });
         return false;
       })
       .finally(() => {
@@ -233,7 +238,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   getActiveFile: () => {
     const s = get();
-    return s.files.find((f) => f.id === s.activeFileId) ?? s.files[0] ?? null;
+    return s.files.find((f) => f.id === s.activeFileId) ?? null;
   },
 
   openFolderDialog: async () => {
@@ -268,7 +273,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         folderName: tree.folderName,
         files: tree.files,
         sourceFiles: tree.sourceFiles,
-        activeFileId: firstFile?.id ?? '',
+        // Mount the editor only once selectFile has the new note's text.
+        activeFileId: '',
         saveStatus: 'saved',
         watchedSourceName: null,
         watchedSourcePath: null,
@@ -320,7 +326,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     try {
       const payload = await invokeReadFile(target.path);
-      if (hasPendingEdits() || get().activeFileId !== state.activeFileId) return;
+      if (hasPendingEdits() || get().rootPath !== state.rootPath || get().activeFileId !== state.activeFileId) return;
       set({
         activeFileId: target.id,
         saveStatus: 'saved',
@@ -502,7 +508,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const remaining = state.files.filter((f) => f.id !== fileId);
     set({
       files: remaining,
-      activeFileId: wasActive ? (remaining[0]?.id ?? '') : state.activeFileId,
+      activeFileId: wasActive ? '' : state.activeFileId,
       errorMessage: null,
     });
 

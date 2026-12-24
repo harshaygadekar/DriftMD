@@ -85,3 +85,14 @@ test('a failed write keeps the edited note open until retry succeeds', async ({ 
   await expect(editor).toHaveText('second');
   expect((await getMockFiles(page))['/mock/practice-problems/a.md']).toBe('first draft');
 });
+
+test('Flow opens the first note with its heading rendered after a delayed read', async ({ page }) => {
+  await installTauriMock(page, {
+    files: { 'a.md': '# Heading\r\n\r\nLast paragraph' },
+    commandDelayMs: { read_file: 250 },
+  });
+  await page.goto('/');
+  await sidebar.openFolderBtn(page).click();
+  await expect(canvas.settledBlocks(page).first()).toContainText('Heading');
+  await expect(canvas.activeRawFirst(page)).toHaveText('Last paragraph');
+});

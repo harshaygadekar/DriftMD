@@ -721,6 +721,8 @@ export async function installTauriMock(
 
       const injectedError = state.failCommands[cmd];
       if (injectedError) {
+        // Rust write_file returns Result<(), String>, not a JavaScript Error.
+        if (cmd === 'write_file') throw injectedError;
         throw new Error(injectedError);
       }
 

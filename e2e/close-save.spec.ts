@@ -34,7 +34,7 @@ test('OS close is vetoed on write failure and can be retried', async ({ page }) 
   const close = () => page.evaluate(() =>
     window.__DRIFTMD_TAURI_MOCK__!.emitEvent('tauri://close-requested', null));
   await close();
-  await expect(page.getByText('Disk full')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(/Disk full.*close again to retry/);
   await expect(editor).toHaveText('first draft');
   expect(await getTauriCalls(page, 'plugin:window|destroy')).toHaveLength(0);
   await page.evaluate(() => window.__DRIFTMD_TAURI_MOCK__!.setFailCommand('write_file', null));
