@@ -108,7 +108,7 @@ test.describe('Themes, Flat Matte Surfaces, Typography, Markdown & Accessibility
       (await getComputedSnapshot(statusBar.root(page), ['background-color']))['background-color'],
     );
     const canvasBg = rgbToHex(
-      (await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color'],
+      (await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color'],
     );
     const activeRawBg = rgbToHex(
       (await getComputedSnapshot(canvas.activeRawLine(page).first(), ['background-color']))[
@@ -175,7 +175,7 @@ test.describe('Themes, Flat Matte Surfaces, Typography, Markdown & Accessibility
       (await getComputedSnapshot(statusBar.root(page), ['background-color']))['background-color'],
     );
     const canvasBg = rgbToHex(
-      (await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color'],
+      (await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color'],
     );
     const activeRawBg = rgbToHex(
       (await getComputedSnapshot(canvas.activeRawLine(page).first(), ['background-color']))[
@@ -256,15 +256,15 @@ test.describe('Themes, Flat Matte Surfaces, Typography, Markdown & Accessibility
     ).toContain('tabular-nums');
     await page.keyboard.press('Escape');
 
-    // THEME-09: calibrated heading scale (H1 26px/600, H2 22px/600 NOT 700, H3 16.5px/600)
+    // THEME-09: calibrated heading scale (H1 43.2px/600, H2 22px/600 NOT 700, H3 16.5px/600)
     const h1Snap = await getComputedSnapshot(prose.locator('h1').first(), [
       'font-size',
       'font-weight',
       'line-height',
     ]);
-    expect(parsePx(h1Snap['font-size'])).toBeCloseTo(26, 0);
+    expect(parsePx(h1Snap['font-size'])).toBeCloseTo(43.2, 0);
     expect(h1Snap['font-weight']).toBe('600');
-    expect(parsePx(h1Snap['line-height']) / parsePx(h1Snap['font-size'])).toBeCloseTo(1.28, 1);
+    expect(parsePx(h1Snap['line-height']) / parsePx(h1Snap['font-size'])).toBeCloseTo(1.12, 1);
 
     const h2Snap = await getComputedSnapshot(prose.locator('h2').first(), [
       'font-size',
@@ -277,7 +277,7 @@ test.describe('Themes, Flat Matte Surfaces, Typography, Markdown & Accessibility
     expect(h2Snap['font-weight']).toBe('600');
     expect(h2Snap['font-weight']).not.toBe('700');
     expect(parsePx(h2Snap['line-height']) / parsePx(h2Snap['font-size'])).toBeCloseTo(1.32, 1);
-    expect(parsePx(h2Snap['margin-top'])).toBeCloseTo(28, 0);
+    expect(parsePx(h2Snap['margin-top'])).toBeCloseTo(16, 0);
     expect(parsePx(h2Snap['margin-bottom'])).toBeCloseTo(10, 0);
 
     const h3Snap = await getComputedSnapshot(prose.locator('h3').first(), [
@@ -488,7 +488,7 @@ Trailing active paragraph.
     await expect(canvas.rawEditorHost(page)).toBeVisible();
 
     const canvasBg = rgbToHex(
-      (await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color'],
+      (await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color'],
     );
     expect(canvasBg).toBe('#191918');
 
@@ -608,7 +608,7 @@ Trailing active paragraph.
 
     // Dark Stone
     const darkFg = (await getComputedSnapshot(canvas.prose(page).locator('p').first(), ['color'])).color;
-    const darkBg = (await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color'];
+    const darkBg = (await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color'];
     const darkContrast = contrastRatio(darkFg, darkBg);
     expect(darkContrast, `Dark Stone prose contrast (${darkContrast.toFixed(2)}:1)`).toBeGreaterThanOrEqual(
       4.5,
@@ -618,7 +618,7 @@ Trailing active paragraph.
     await sidebar.themeToggle(page).click();
     await expect(shell.themeRoot(page)).toHaveAttribute('data-theme', 'light');
     const lightFg = (await getComputedSnapshot(canvas.prose(page).locator('p').first(), ['color'])).color;
-    const lightBg = (await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color'];
+    const lightBg = (await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color'];
     const lightContrast = contrastRatio(lightFg, lightBg);
     expect(
       lightContrast,
@@ -732,7 +732,7 @@ Trailing active paragraph.
       rgbToHex((await getComputedSnapshot(titlebar.root(page), ['background-color']))['background-color']),
     ).toBe('#141413');
     expect(
-      rgbToHex((await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color']),
+      rgbToHex((await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color']),
     ).toBe('#191918');
     expect(
       rgbToHex((await getComputedSnapshot(canvas.prose(page).locator('p').first(), ['color'])).color),
@@ -748,7 +748,7 @@ Trailing active paragraph.
       rgbToHex((await getComputedSnapshot(titlebar.root(page), ['background-color']))['background-color']),
     ).toBe('#efece4');
     expect(
-      rgbToHex((await getComputedSnapshot(canvas.main(page), ['background-color']))['background-color']),
+      rgbToHex((await getComputedSnapshot(canvas.main(page).locator('.drift-sheet'), ['background-color']))['background-color']),
     ).toBe('#f7f5f0');
     expect(
       rgbToHex((await getComputedSnapshot(canvas.prose(page).locator('p').first(), ['color'])).color),

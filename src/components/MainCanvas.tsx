@@ -136,6 +136,10 @@ export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
       <main
         ref={mainRef}
         onScroll={handleScroll}
+        onPointerDownCapture={() => {
+          const ui = useUiStore.getState();
+          if (ui.rhythmPopoverOpen) ui.setRhythmPopoverOpen(false);
+        }}
         style={{
           flex: 1,
           minWidth: 0,
