@@ -105,7 +105,15 @@ fn normalize_output_whitespace(text: &str) -> String {
     let mut cleaned_lines: Vec<&str> = Vec::new();
     let mut consecutive_blanks = 0;
 
+    let mut in_fence = false;
     for line in text.lines() {
+        let marker = line.trim_start().starts_with("```");
+        if in_fence || marker {
+            in_fence ^= marker;
+            consecutive_blanks = 0;
+            cleaned_lines.push(line);
+            continue;
+        }
         let trimmed_end = line.trim_end();
         if trimmed_end.is_empty() {
             consecutive_blanks += 1;

@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
@@ -17,6 +18,8 @@ const LANG_LABELS: Record<string, string> = {
 };
 
 export const StatusBar: React.FC = () => {
+  const viewMode = useUiStore((s) => s.viewMode);
+  const formatDocument = useEditorStore((s) => s.triggerFormatDocument);
   const rhythmPopoverOpen = useUiStore((s) => s.rhythmPopoverOpen);
   const rhythmTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -46,7 +49,7 @@ export const StatusBar: React.FC = () => {
     ? `${idleTimeoutSec}s`
     : `${idleTimeoutSec.toFixed(1)}s`;
 
-  const statusText = pauseLocked
+  const statusText = viewMode === 'raw' ? 'Raw · Manual' : pauseLocked
     ? 'Paused'
     : !autoFormatEnabled || isManualMode
       ? 'Manual'
@@ -136,6 +139,13 @@ export const StatusBar: React.FC = () => {
             ·
           </span>
           <span>{langBadge}</span>
+          <Button
+            label="Format note"
+            size="sm"
+            variant="ghost"
+            tooltip={`Format the entire Markdown note with ${engineLabel}`}
+            clickAction={formatDocument}
+          />
         </Stack>
 
         {/* Right cluster */}

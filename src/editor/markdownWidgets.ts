@@ -1,4 +1,4 @@
-import { WidgetType } from '@codemirror/view';
+import { type EditorView, WidgetType } from '@codemirror/view';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
@@ -330,7 +330,6 @@ export function renderMarkdownToDom(
 
 export interface SettledBlockWidgetOptions {
   markdown: string;
-  blockFrom: number;
   themeMode: ThemeMode;
   justSettled: boolean;
   onUnfold: (pos: number) => void;
@@ -364,7 +363,6 @@ export function estimateClickOffset(
 
 export class SettledBlockWidget extends WidgetType {
   private readonly markdown: string;
-  private readonly blockFrom: number;
   private readonly themeMode: ThemeMode;
   private readonly justSettled: boolean;
   private readonly onUnfold: (pos: number) => void;
@@ -372,7 +370,6 @@ export class SettledBlockWidget extends WidgetType {
   constructor(opts: SettledBlockWidgetOptions) {
     super();
     this.markdown = opts.markdown;
-    this.blockFrom = opts.blockFrom;
     this.themeMode = opts.themeMode;
     this.justSettled = opts.justSettled;
     this.onUnfold = opts.onUnfold;
@@ -383,12 +380,11 @@ export class SettledBlockWidget extends WidgetType {
     return (
       other.markdown === this.markdown &&
       other.themeMode === this.themeMode &&
-      other.blockFrom === this.blockFrom &&
       other.justSettled === this.justSettled
     );
   }
 
-  private resolveClickPos(content: HTMLElement, e: MouseEvent): number {
+  private resolveClickOffset(content: HTMLElement, e: MouseEvent): number {
     const target = e.target as HTMLElement | null;
     const codeLine = target?.closest('.drift-code-card pre .line');
     if (codeLine) {
@@ -401,18 +397,19 @@ export class SettledBlockWidget extends WidgetType {
           const rawLines = this.markdown.split('\n');
           const fenceStart = rawLines.findIndex((l) => /^ {0,3}(`{3,}|~{3,})/.test(l));
           const targetLine = fenceStart >= 0 ? fenceStart + 1 + idx : idx;
-          return this.blockFrom + estimateClickOffset(this.markdown, 0, targetLine);
+          return estimateClickOffset(this.markdown, 0, targetLine);
         }
       }
     }
 
     const rect = content.getBoundingClientRect();
-    if (rect.height <= 0) return this.blockFrom;
+    if (rect.height <= 0) return 0;
     const ratio = (e.clientY - rect.top) / rect.height;
-    return this.blockFrom + estimateClickOffset(this.markdown, ratio);
+    return estimateClickOffset(this.markdown, ratio);
   }
 
-  override toDOM(): HTMLElement {
+  override toDOM(view: EditorView): HTMLElement {
+    // Resolve the current position at click time so edits above can reuse this widget.
     const wrapper = document.createElement('section');
     wrapper.className = this.justSettled
       ? 'drift-settled-block drift-settle-wash'
@@ -430,7 +427,7 @@ export class SettledBlockWidget extends WidgetType {
     editBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.onUnfold(this.blockFrom);
+      this.onUnfold(view.posAtDOM(wrapper));
     });
     wrapper.appendChild(editBtn);
 
@@ -446,7 +443,7 @@ export class SettledBlockWidget extends WidgetType {
         return;
       }
       e.preventDefault();
-      this.onUnfold(this.resolveClickPos(content, e));
+      this.onUnfold(view.posAtDOM(wrapper) + this.resolveClickOffset(content, e));
     });
 
     return wrapper;

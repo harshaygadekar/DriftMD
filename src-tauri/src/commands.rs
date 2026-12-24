@@ -455,7 +455,7 @@ pub async fn convert_block_with_engine(req: ConvertBlockRequest) -> ConvertBlock
     let mut tier1 = engine::convert_block(&req);
 
     if req.config.engine_mode == EngineMode::LocalOllama && !req.raw_text.trim().is_empty() {
-        match ollama::polish_with_ollama(&req.raw_text, &req.config).await {
+        match ollama::polish_with_ollama(&tier1.markdown, &req.config).await {
             Ok(polished) => {
                 let normalized_raw = req.raw_text.replace("\r\n", "\n").replace('\r', "\n");
                 let changed = polished.trim() != normalized_raw.trim();
@@ -466,9 +466,8 @@ pub async fn convert_block_with_engine(req: ConvertBlockRequest) -> ConvertBlock
                 }
                 tier1.fallback_note = None;
             }
-            Err(_) => {
-                tier1.fallback_note =
-                    Some("Ollama offline · fell back to Local Instant".to_string());
+            Err(reason) => {
+                tier1.fallback_note = Some(format!("{reason} · using Local Instant"));
             }
         }
     }

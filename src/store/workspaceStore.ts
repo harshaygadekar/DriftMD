@@ -12,6 +12,7 @@ import type {
 } from '../types/ipc';
 import {
   invokeCreateNote,
+  invokeConvertDocument,
   invokeOpenWorkspaceFolder,
   invokeReadFile,
   invokeRenameOrDeleteNote,
@@ -562,8 +563,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }, AUTO_SAVE_DEBOUNCE_MS);
   },
 
-  applySourceFileUpdate: (payload: SourceFileUpdatedEvent) => {
+  applySourceFileUpdate: async (payload: SourceFileUpdatedEvent) => {
     const state = get();
+    if (payload.sourcePath !== state.watchedSourcePath ||
+        payload.targetMdPath.toLowerCase() !== state.getActiveFile()?.path.toLowerCase()) return;
     set({
       watchedSourceContent: payload.sourceContent,
       lastWatchSyncAt: Date.now(),
@@ -573,26 +576,35 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       useEditorStore.getState().setDetectedLanguage(payload.detectedLanguage);
     }
 
-    const active = state.getActiveFile();
-    if (
-      active &&
-      payload.convertedMarkdown.trim().length > 0 &&
-      payload.targetMdPath.toLowerCase() === active.path.toLowerCase()
-    ) {
-      if (useEditorStore.getState().pauseLocked) {
-        useEditorStore
-          .getState()
-          .showStatusNote(
-            `Auto-sync paused for ${state.watchedSourceName ?? 'source'}`,
-          );
-        return;
-      }
-      useEditorStore.getState().setDocumentText(payload.convertedMarkdown);
-      get().scheduleAutoSave(payload.convertedMarkdown);
-      useEditorStore
-        .getState()
-        .showStatusNote(`Synced from ${state.watchedSourceName ?? 'source'}`);
+    const editor = useEditorStore.getState();
+    if (!payload.convertedMarkdown.trim()) return;
+    if (editor.pauseLocked) {
+      editor.showStatusNote(`Auto-sync paused for ${state.watchedSourceName ?? 'source'}`);
+      return;
     }
+    if (!editor.autoFormatEnabled || editor.isManualMode) return;
+    let markdown = payload.convertedMarkdown;
+    let note = `Synced from ${state.watchedSourceName ?? 'source'}`;
+    if (editor.engineMode === 'local_ollama') {
+      try {
+        const res = await invokeConvertDocument(markdown, editor.getConversionConfig(), editor.languageHint);
+        markdown = res.markdown;
+        note = res.fallbackNote ?? note;
+      } catch {
+        note = 'Ollama unavailable · using Local Instant';
+      }
+      const current = useEditorStore.getState();
+      const workspace = get();
+      if (
+        current.pauseLocked || current.isManualMode || !current.autoFormatEnabled ||
+        current.engineMode !== editor.engineMode || current.documentText !== editor.documentText ||
+        workspace.activeFileId !== state.activeFileId || workspace.watchedSourcePath !== payload.sourcePath ||
+        workspace.watchedSourceContent !== payload.sourceContent
+      ) return;
+    }
+    editor.setDocumentText(markdown);
+    get().scheduleAutoSave(markdown);
+    editor.showStatusNote(note);
   },
 
   clearError: () => set({ errorMessage: null }),

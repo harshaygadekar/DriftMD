@@ -5,7 +5,7 @@ use std::time::Duration;
 const SYSTEM_PROMPT: &str = "\
 You are DriftMD's local Markdown formatter. \
 Preserve 100% of the user's technical facts, code snippets, variable names, and logic. \
-Fix only Markdown structure (headings, inline code backticks, fenced code blocks with language tags, bullet/numbered lists, and tables) and minor grammar. \
+Keep every line break and fenced code block intact. Fix only Markdown structure (headings, inline code backticks, fenced code blocks with language tags, bullet/numbered lists, and tables) and minor grammar. \
 Output ONLY clean standard Markdown with zero conversational filler, zero preambles, and zero outer markdown code fences wrapping the whole document.";
 
 #[derive(Serialize)]
@@ -28,7 +28,7 @@ struct OllamaGenerateResponse {
 }
 
 /// Calls the user's local Ollama endpoint non-blockingly to polish a note block.
-/// Uses short timeouts so offline or unresponsive endpoints fall back cleanly to Tier 1.
+/// Fail fast on connection errors but allow time for a cold model load.
 pub async fn polish_with_ollama(
     raw_text: &str,
     config: &ConversionConfig,
@@ -46,7 +46,7 @@ pub async fn polish_with_ollama(
     let endpoint = format!("{base}/api/generate");
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_millis(1_500))
-        .timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
@@ -63,8 +63,17 @@ pub async fn polish_with_ollama(
         .json(&payload)
         .send()
         .await
-        .map_err(|e| format!("Ollama unreachable at {base}: {e}"))?;
+        .map_err(|e| {
+            if e.is_timeout() {
+                "Ollama timed out".to_string()
+            } else {
+                "Ollama offline".to_string()
+            }
+        })?;
 
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("Ollama model not found".to_string());
+    }
     if !response.status().is_success() {
         return Err(format!("Ollama returned HTTP {}", response.status()));
     }
@@ -72,13 +81,34 @@ pub async fn polish_with_ollama(
     let body: OllamaGenerateResponse = response
         .json()
         .await
-        .map_err(|e| format!("Invalid Ollama JSON response: {e}"))?;
+        .map_err(|_| "Invalid Ollama response".to_string())?;
 
-    let cleaned = strip_outer_markdown_fence(&body.response);
+    validate_polish(raw_text, &body.response)
+}
+
+pub(super) fn validate_polish(raw_text: &str, output: &str) -> Result<String, String> {
+    let cleaned = strip_outer_markdown_fence(output);
     if cleaned.trim().is_empty() {
         return Err("Ollama returned empty output".to_string());
     }
 
+    // Never let a model silently drop or rewrite a detected snippet.
+    fn fenced_lines(text: &str) -> impl Iterator<Item = &str> {
+        let mut inside = false;
+        text.lines().filter(move |line| {
+            let marker = line.trim_start().starts_with("```");
+            inside ^= marker;
+            inside || marker
+        })
+    }
+    if !fenced_lines(raw_text).eq(fenced_lines(&cleaned)) {
+        return Err("Ollama changed code".to_string());
+    }
+    if cleaned.lines().filter(|l| !l.trim().is_empty()).count()
+        < raw_text.lines().filter(|l| !l.trim().is_empty()).count()
+    {
+        return Err("Ollama dropped lines".to_string());
+    }
     Ok(cleaned)
 }
 

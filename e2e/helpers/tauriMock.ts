@@ -338,6 +338,7 @@ export async function installTauriMock(
     const looksLikeCodeLine = (line: string): boolean => {
       const t = line.trim();
       if (!t) return false;
+      if (/^[\w$.]+\([^)]*\);?\s*\}$/.test(t)) return true;
       if (
         /^(const|let|var|function|return|export|import|def|class|if|for|while|emailPattern)\b/.test(
           t,
@@ -576,8 +577,11 @@ export async function installTauriMock(
         }
 
         // Standalone code line or contiguous code block.
-        if (looksLikeCodeLine(trimmed)) {
-          const codeLines = [line];
+        const example = /^(ex(?:ample)?:)\s*(.+)$/i.exec(trimmed);
+        const snippet = example?.[2] ?? line;
+        if (looksLikeCodeLine(snippet)) {
+          if (example) out.push(example[1]);
+          const codeLines = [snippet];
           let j = i + 1;
           while (j < lines.length && lines[j].trim() && looksLikeCodeLine(lines[j])) {
             codeLines.push(lines[j]);

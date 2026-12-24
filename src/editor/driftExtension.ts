@@ -12,6 +12,7 @@ import {
 import {
   Decoration,
   EditorView,
+  highlightActiveLine,
   ViewPlugin,
   keymap,
   type DecorationSet,
@@ -273,7 +274,6 @@ function buildFlowDecorations(
         Decoration.replace({
           widget: new SettledBlockWidget({
             markdown: block.text,
-            blockFrom: block.from,
             themeMode,
             justSettled: justSettledIndex === block.index,
             onUnfold,
@@ -551,12 +551,14 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           }
           if (res.fallbackNote) {
             store.showStatusNote(res.fallbackNote);
-          } else if (opts?.showAiNote) {
+          } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
             store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+          } else if (!changed) {
+            store.showStatusNote('No changes needed');
           }
         } catch {
-          if (opts?.showAiNote && !this.destroyed) {
-            store.showStatusNote('Local AI polish unavailable');
+          if (!this.destroyed && this.docVersion === capturedVersion) {
+            store.showStatusNote('Formatting failed · note unchanged');
           }
         }
       }
@@ -591,7 +593,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       ]),
     );
 
-    extensions.push(rawActionsPlugin, rawKeymap, keymap.of([...defaultKeymap, ...historyKeymap]));
+    extensions.push(highlightActiveLine(), rawActionsPlugin, rawKeymap, keymap.of([...defaultKeymap, ...historyKeymap]));
     return extensions;
   }
 
@@ -611,6 +613,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     private unsubStore: () => void;
     private docVersion = 0;
     private lastFormatUndo: FormatUndoRecord | null = null;
+    private pending: DocumentBlock | null = null;
     private lastPushedSnapKey: string | null = null;
     private destroyed = false;
 
@@ -705,6 +708,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
 
+      if (isExternal || isAutoFormat || isFormatUndo) this.pending = null;
       if (isExternal) {
         const snap = this.machine.onFormatUndo(null);
         this.pushIdleSnapshot(snap, true);
@@ -720,17 +724,43 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const now = performance.now();
       const head = update.state.selection.main.head;
       const docText = update.state.doc.toString();
-      const activeBlock = findBlockAtPos(docText, head);
+      const activeBlock = update.docChanged ? null : findBlockAtPos(docText, head);
 
       if (update.docChanged) {
-        const snap = this.machine.onEdit(activeBlock?.id ?? null, now);
+        // Keep a contiguous typing/paste run dirty across paragraph breaks.
+        let from = head;
+        let to = head;
+        update.changes.iterChangedRanges((_a, _b, start, end) => {
+          if (start <= head && head <= end) {
+            from = start;
+            to = end;
+          }
+        });
+        if (this.pending) {
+          const start = update.changes.mapPos(this.pending.from, -1);
+          const end = update.changes.mapPos(this.pending.to, 1);
+          if (!docText.slice(end, from).trim() && !docText.slice(to, start).trim()) {
+            from = Math.min(from, start);
+            to = Math.max(to, end);
+          }
+        }
+        const touched = findBlocks(docText).filter(b => b.to >= from && b.from <= to);
+        const first = touched[0];
+        const last = touched[touched.length - 1];
+        this.pending = first && last ? {
+          ...first, to: last.to, text: docText.slice(first.from, last.to),
+        } : null;
+        const snap = this.machine.onEdit(this.pending?.id ?? null, now);
         this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
-        if (activeBlock) {
+        if (this.pending) {
           this.ensureTicking();
         }
       } else if (update.selectionSet) {
-        const snap = this.machine.onSelectionChange(activeBlock?.id ?? null, now);
+        if (this.pending && (head < this.pending.from || head > this.pending.to)) {
+          this.pending = null;
+        }
+        const snap = this.machine.onSelectionChange(this.pending?.id ?? activeBlock?.id ?? null, now);
         this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
       } else if (update.geometryChanged && this.overlayEl.style.display !== 'none') {
@@ -792,7 +822,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
     public performAiPolish(): void {
       const docText = this.view.state.doc.toString();
-      const activeBlock = findBlockAtPos(docText, this.view.state.selection.main.head);
+      const activeBlock = this.pending ?? findBlockAtPos(docText, this.view.state.selection.main.head);
       if (activeBlock) {
         const snap = this.machine.forceConvert(activeBlock.id);
         this.pushIdleSnapshot(snap, true);
@@ -839,9 +869,15 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
         const changed = res.changed && res.markdown !== rawDoc;
         if (changed) {
+          const head = this.view.state.selection.main.head;
+          const anchor = head === rawDoc.length ? res.markdown.length : Math.min(res.markdown.length, head);
           this.view.dispatch({
             changes: { from: 0, to: rawDoc.length, insert: res.markdown },
-            selection: { anchor: Math.min(res.markdown.length, this.view.state.selection.main.head) },
+            selection: { anchor },
+            effects: setSettledBlockEffect.of({
+              blockIndex: findBlockAtPos(res.markdown, anchor)?.index ?? null,
+              justSettled: false,
+            }),
             annotations: [
               driftAutoFormatAnnotation.of(true),
               isolateHistory.of('full'),
@@ -874,12 +910,14 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         }
         if (res.fallbackNote) {
           store.showStatusNote(res.fallbackNote);
-        } else if (opts?.showAiNote) {
+        } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
           store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+        } else if (!changed) {
+          store.showStatusNote('No changes needed');
         }
       } catch {
-        if (opts?.showAiNote && !this.destroyed) {
-          store.showStatusNote('Local AI polish unavailable');
+        if (!this.destroyed && this.docVersion === capturedVersion) {
+          store.showStatusNote('Formatting failed · note unchanged');
         }
       }
     }
@@ -896,8 +934,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         this.syncOverlay(snap);
 
         if (snap.shouldConvert) {
-          const docText = this.view.state.doc.toString();
-          const block = findBlockAtPos(docText, this.view.state.selection.main.head);
+          const block = this.pending;
           if (block) {
             void this.runConversion(block);
           } else {
@@ -937,11 +974,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           config,
         });
 
-        // Strict safety guard: NEVER mutate CodeMirror if the user typed while IPC was in flight.
-        if (this.destroyed || this.docVersion !== capturedVersion) {
-          this.machine.onConversionCancelled();
-          return;
-        }
+        if (this.destroyed || this.docVersion !== capturedVersion) return;
+        this.pending = null;
 
         if (res.detectedLanguage) {
           useEditorStore.getState().setDetectedLanguage(res.detectedLanguage);
@@ -956,15 +990,18 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
         const changed = res.changed && res.markdown !== targetBlock.text;
         if (changed) {
+          const nextDoc = currentDoc.slice(0, targetBlock.from) + res.markdown + currentDoc.slice(targetBlock.to);
+          const head = this.view.state.selection.main.head;
+          const anchor = head >= targetBlock.to
+            ? head + res.markdown.length - targetBlock.text.length
+            : Math.min(head, targetBlock.from + res.markdown.length);
           this.view.dispatch({
             changes: {
               from: targetBlock.from,
               to: targetBlock.to,
               insert: res.markdown,
             },
-            selection: {
-              anchor: targetBlock.from + res.markdown.length,
-            },
+            selection: { anchor },
             annotations: [
               driftAutoFormatAnnotation.of(true),
               isolateHistory.of('full'),
@@ -972,7 +1009,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             ],
             effects: [
               setSettledBlockEffect.of({
-                blockIndex: targetBlock.index,
+                blockIndex: findBlockAtPos(nextDoc, anchor)?.index ?? null,
                 justSettled: true,
               }),
             ],
@@ -1012,7 +1049,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           this.view.dispatch({
             effects: [
               setSettledBlockEffect.of({
-                blockIndex: targetBlock.index,
+                blockIndex: findBlockAtPos(currentDoc, this.view.state.selection.main.head)?.index ?? null,
                 justSettled: false,
               }),
             ],
@@ -1023,13 +1060,13 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
         if (res.fallbackNote) {
           useEditorStore.getState().showStatusNote(res.fallbackNote);
-        } else if (opts?.showAiNote) {
+        } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
           useEditorStore.getState().showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
         }
       } catch {
-        this.machine.onConversionCancelled();
-        if (opts?.showAiNote && !this.destroyed) {
-          useEditorStore.getState().showStatusNote('Local AI polish unavailable');
+        if (!this.destroyed && this.docVersion === capturedVersion) {
+          this.pushIdleSnapshot(this.machine.onConversionCancelled(), true);
+          useEditorStore.getState().showStatusNote('Formatting failed · note unchanged');
         }
       } finally {
         this.hideOverlay();
