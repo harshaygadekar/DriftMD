@@ -1217,4 +1217,4 @@
 }
 .drift-preference:focus { outline: thin solid var(--accent-sage); }
 .drift-preference > :first-child { color: var(--accent-sage) !important; }
-.drift-sheet:has(.drift-starters) :is(.drift-cm-host, .cm-editor) { min-height: 9rem; }
+.drift-sheet:has(.drift-starters) :is(.drift-cm-host, .cm-editor) { min-height: 12.5rem; }
