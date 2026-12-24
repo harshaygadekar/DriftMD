@@ -20,7 +20,18 @@ export function Outline({ editorRef }: EditorHandle) {
 
   function jump(line: number) {
     const view = editorRef.current;
-    if (!view || line > view.state.doc.lines) return;
+    if (!view) {
+      const heading = document.querySelector<HTMLElement>(
+        `.drift-comparison [data-heading-line="${line}"]`,
+      );
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView({ block: 'start' });
+      }
+      return;
+    }
+    if (line > view.state.doc.lines) return;
     const anchor = view.state.doc.line(line).from;
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
     view.focus();

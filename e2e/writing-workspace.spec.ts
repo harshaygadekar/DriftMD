@@ -38,3 +38,15 @@ test('apply and undo a starter without replacing the note title', async ({ page 
   await expect(canvas.cmContent(page)).not.toContainText('Agenda');
   await expect(canvas.cmContent(page)).toContainText('Review');
 });
+
+test('Split preserves literal regex escapes and jumps to the rendered heading', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await sidebar.fileItem(page, 'patterns.md').waitFor();
+  await page.keyboard.press('Control+2');
+  const preview = page.getByLabel('Rendered Markdown preview');
+  await expect(preview).toContainText(String.raw`/^[^\s@]+@[^\s@]+\.[^\s@]+$/`);
+  await page.getByRole('navigation', { name: 'Document outline' })
+    .getByRole('button', { name: /Layer 1/ }).click();
+  await expect(preview.getByRole('heading', { name: /Layer 1/ })).toBeFocused();
+});

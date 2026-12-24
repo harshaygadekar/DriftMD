@@ -47,7 +47,6 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
   const renameNote = useWorkspaceStore((s) => s.renameNote);
   const deleteNote = useWorkspaceStore((s) => s.deleteNote);
 
-  const viewMode = useUiStore((s) => s.viewMode);
   const [filter, setFilter] = useState('');
   const query = filter.trim().toLowerCase();
   const matches = files.filter((file) => file.name.toLowerCase().includes(query));
@@ -551,7 +550,7 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
             })}
           </nav>
 
-          {sidebarOpen && activeFileId && viewMode !== 'split' && (
+          {sidebarOpen && activeFileId && (
             <Outline key={activeFileId} editorRef={editorRef} />
           )}
 
