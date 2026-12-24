@@ -26,6 +26,13 @@ function wrap(marker: string) {
     const { from, to } = view.state.selection.main;
     const doc = view.state.doc;
     const text = doc.sliceString(from, to);
+    if (marker === '`' && text.includes('`')) {
+      const longest = Math.max(...Array.from(text.matchAll(/`+/g), ([run]) => run.length));
+      const delimiter = '`'.repeat(longest + 1);
+      const start = from + delimiter.length + 1;
+      insert(view, from, to, delimiter + ' ' + text + ' ' + delimiter, start, start + text.length);
+      return;
+    }
     const size = marker.length;
     if (from >= size && doc.sliceString(from - size, from) === marker &&
         doc.sliceString(to, to + size) === marker) {
