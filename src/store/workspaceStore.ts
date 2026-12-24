@@ -490,6 +490,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           set({ saveStatus: 'saved' });
         }
       } catch (err) {
+        if (wasActive) void notes.flush();
         set({
           errorMessage:
             err instanceof Error ? err.message : 'Failed to delete note',
