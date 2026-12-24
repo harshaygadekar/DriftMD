@@ -143,7 +143,6 @@ export const StatusBar: React.FC = () => {
             label="Format note"
             size="sm"
             variant="ghost"
-            tooltip={`Format the entire Markdown note with ${engineLabel}`}
             clickAction={formatDocument}
           />
         </Stack>
