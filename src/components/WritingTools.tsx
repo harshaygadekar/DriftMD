@@ -26,6 +26,10 @@ function wrap(marker: string) {
     const { from, to } = view.state.selection.main;
     const doc = view.state.doc;
     const text = doc.sliceString(from, to);
+    if (marker === '`' && text.includes('\n')) {
+      useEditorStore.getState().showStatusNote('Select a single line for inline code');
+      return;
+    }
     if (marker === '`' && text.includes('`')) {
       const longest = Math.max(...Array.from(text.matchAll(/`+/g), ([run]) => run.length));
       const delimiter = '`'.repeat(longest + 1);
