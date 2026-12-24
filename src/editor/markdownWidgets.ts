@@ -60,11 +60,16 @@ function headingText(node: MdastNode): string {
 }
 
 export function documentOutline(markdown: string) {
-  return markdownParser.parse(markdown).children.flatMap((node) =>
-    node.type === 'heading' && node.position
-      ? [{ level: node.depth, line: node.position.start.line, title: headingText(node) || 'Untitled' }]
-      : [],
-  );
+  const entries: { level: number; line: number; title: string }[] = [];
+  function visit(node: MdastNode & { position?: { start: { line: number } } }) {
+    if (node.type === 'heading' && node.position) {
+      entries.push({ level: node.depth ?? 1, line: node.position.start.line, title: headingText(node) || 'Untitled' });
+    } else {
+      node.children?.forEach(visit);
+    }
+  }
+  visit(markdownParser.parse(markdown));
+  return entries;
 }
 
 const COPY_ICON_SVG =
