@@ -654,6 +654,20 @@ async fn ollama_receives_the_fenced_note_and_returns_polished_markdown() {
 }
 
 #[test]
+fn ollama_rejects_invented_sections_and_large_single_line_rewrites() {
+    use crate::engine::ollama::validate_polish;
+    let note = "This is teh QA blue widgit.\n";
+    let invented = "# QA Blue Widget\n\n## Description\n\nA user-friendly software application.";
+    assert!(validate_polish(note, invented).is_err());
+    assert!(validate_polish(note, &format!("{note}## Features")).is_err());
+    let expanded = "This is the QA blue widget, a software application for managing daily tasks.";
+    assert!(validate_polish(note, expanded).is_err());
+    assert!(validate_polish(expanded, note).is_err());
+    let corrected = "This is the **QA blue widget**.";
+    assert_eq!(validate_polish(note, corrected).unwrap(), corrected);
+}
+
+#[test]
 fn ollama_rejects_dropped_lines_and_rewritten_snippets() {
     use crate::engine::ollama::validate_polish;
     let note = "question\nanswer\n```js\nconsole.log(hrsh)}\n```";
