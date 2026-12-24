@@ -68,7 +68,7 @@ export function documentOutline(markdown: string) {
       node.children?.forEach(visit);
     }
   }
-  visit(markdownParser.parse(markdown));
+  visit(markdownParser.parse(markdown) as unknown as MdastNode);
   return entries;
 }
 
