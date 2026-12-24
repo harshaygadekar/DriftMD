@@ -153,6 +153,15 @@ function createSaveQueue() {
 
   return {
     hasPending: () => pending !== null,
+    async suspend() {
+      clearTimeout(timer);
+      await writing;
+    },
+    discard(path: string) {
+      if (pending?.path !== path) return;
+      clearTimeout(timer);
+      pending = null;
+    },
     flush,
     schedule(path: string, content: string) {
       clearTimeout(timer);
@@ -166,11 +175,38 @@ function createSaveQueue() {
 const notes = createSaveQueue();
 const sources = createSaveQueue();
 const hasPendingEdits = () => notes.hasPending() || sources.hasPending();
+let pendingPreview: { source: string; target: string; content: string } | null = null;
 
-async function saveBeforeSwitch() {
+// The native watcher debounces for 250 ms. Switching or closing stops it, so
+// request its current conversion before leaving a freshly edited source.
+async function finishSourceEdit() {
+  while (sources.hasPending()) {
+    if (!(await sources.flush())) return false;
+  }
+  const edit = pendingPreview;
+  if (!edit) return true;
+  const editor = useEditorStore.getState();
+  if (editor.pauseLocked || editor.isManualMode || !editor.autoFormatEnabled) {
+    pendingPreview = null;
+    return true;
+  }
+  try {
+    const update = await invokeWatchSourceFile(edit.source, edit.target, editor.getConversionConfig());
+    if (pendingPreview === edit && update?.sourceContent === edit.content) {
+      await useWorkspaceStore.getState().applySourceFileUpdate(update);
+    }
+    if (pendingPreview === edit) pendingPreview = null;
+    return true;
+  } catch (err) {
+    useWorkspaceStore.setState({ errorMessage: err instanceof Error ? err.message : 'Source sync failed' });
+    return false;
+  }
+}
+
+export async function flushPendingEdits() {
   // An edit can arrive while IPC is in flight. Never replace a dirty buffer.
-  while (hasPendingEdits()) {
-    if (!(await sources.flush()) || !(await notes.flush())) return false;
+  while (hasPendingEdits() || pendingPreview) {
+    if (!(await finishSourceEdit()) || !(await notes.flush())) return false;
   }
   return true;
 }
@@ -201,6 +237,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   openFolderDialog: async () => {
+    if (!isTauriRuntime()) {
+      set({ errorMessage: 'Open DriftMD on desktop to choose a folder. Browser notes are temporary.' });
+      return;
+    }
     try {
       const selected = await pickWorkspaceFolder();
       if (!selected) return;
@@ -214,7 +254,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   openFolderPath: async (path: string) => {
-    if (!(await saveBeforeSwitch())) return;
+    if (!(await flushPendingEdits())) return;
     await invokeStopWatching();
 
     try {
@@ -256,7 +296,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const target = state.files.find((f) => f.id === fileId);
     if (!target) return;
 
-    if (!(await saveBeforeSwitch())) return;
+    if (!(await flushPendingEdits())) return;
 
     if (state.isDemoWorkspace) {
       const prevId = state.activeFileId;
@@ -383,7 +423,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     try {
-      if (state.activeFileId === fileId && !(await saveBeforeSwitch())) return;
+      if (state.activeFileId === fileId && !(await flushPendingEdits())) return;
       const updated = await invokeRenameOrDeleteNote(
         target.path,
         'rename',
@@ -434,11 +474,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!target) return;
 
     const wasActive = state.activeFileId === fileId;
-    if (wasActive && !(await saveBeforeSwitch())) return;
+    if (wasActive) {
+      while (sources.hasPending()) {
+        if (!(await sources.flush())) return;
+      }
+      await notes.suspend();
+    }
 
     if (!state.isDemoWorkspace) {
       try {
         await invokeRenameOrDeleteNote(target.path, 'delete');
+        if (wasActive) {
+          notes.discard(target.path);
+          pendingPreview = null;
+          set({ saveStatus: 'saved' });
+        }
       } catch (err) {
         set({
           errorMessage:
@@ -476,7 +526,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const active = state.getActiveFile();
     if (!active) return;
 
-    if (!(await sources.flush())) return;
+    if (!(await flushPendingEdits()) || get().activeFileId !== active.id) return;
 
     if (!sourcePath) {
       await invokeStopWatching();
@@ -521,7 +571,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         active.path,
         useEditorStore.getState().getConversionConfig(),
       );
-      if (initial) {
+      if (initial && get().activeFileId === active.id && get().watchedSourcePath === sourcePath &&
+          !sources.hasPending()) {
         set({
           watchedSourceContent: initial.sourceContent,
           lastWatchSyncAt: Date.now(),
@@ -553,6 +604,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
+    pendingPreview = null;
     notes.schedule(active.path, content);
   },
 
@@ -567,6 +619,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
+    const active = state.getActiveFile();
+    if (active) pendingPreview = { source: state.watchedSourcePath, target: active.path, content };
     sources.schedule(state.watchedSourcePath, content);
   },
 
@@ -574,6 +628,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     if (payload.sourcePath !== state.watchedSourcePath ||
         payload.targetMdPath.toLowerCase() !== state.getActiveFile()?.path.toLowerCase()) return;
+    if (sources.hasPending() && state.watchedSourceContent !== payload.sourceContent) return;
     set({
       watchedSourceContent: payload.sourceContent,
       lastWatchSyncAt: Date.now(),

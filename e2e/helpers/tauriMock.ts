@@ -913,6 +913,7 @@ export async function installTauriMock(
 
         case 'plugin:window|minimize':
         case 'plugin:window|close':
+        case 'plugin:window|destroy':
         case 'plugin:window|start_dragging':
         case 'plugin:window|start_resize_dragging':
           return null;

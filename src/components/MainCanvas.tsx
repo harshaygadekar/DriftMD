@@ -1,14 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { Stack } from '@astryxdesign/core/Stack';
-import { DriftCodeMirror } from '../editor/DriftCodeMirror';
+import { DriftCodeMirror, type EditorHandle } from '../editor/DriftCodeMirror';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { SplitWatchView } from './SplitWatchView';
+import { Starters, WritingTools } from './WritingTools';
 
 const scrollPositionByFile = new Map<string, number>();
 
-export const MainCanvas: React.FC = () => {
+export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
   const themeMode = useUiStore((s) => s.themeMode);
   const viewMode = useUiStore((s) => s.viewMode);
 
@@ -102,6 +103,15 @@ export const MainCanvas: React.FC = () => {
     };
   }, [viewMode, fileKey]);
 
+  if (!activeFileId) {
+    return (
+      <main className="drift-empty">
+        <h1>Your first note starts here</h1>
+        <p>Choose New note in the sidebar to start writing.</p>
+      </main>
+    );
+  }
+
   if (viewMode === 'split') {
     return <SplitWatchView />;
   }
@@ -119,37 +129,44 @@ export const MainCanvas: React.FC = () => {
 
   // Flow & Raw Modes — unified live CodeMirror 6 engine synced to documentText + 500ms auto-save
   return (
-    <main
-      ref={mainRef}
-      onScroll={handleScroll}
-      style={{
-        flex: 1,
-        minWidth: 0,
-        minHeight: 0,
-        height: '100%',
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        background: 'var(--surface-canvas)',
-      }}
-    >
-      <Stack
-        direction="vertical"
+    <Stack style={{ flex: 1, minWidth: 0 }}>
+      <WritingTools editorRef={editorRef} />
+      <main
+        ref={mainRef}
+        onScroll={handleScroll}
         style={{
-          maxWidth: 720,
-          width: '100%',
-          minHeight: '100%',
-          margin: '0 auto',
-          padding: '44px 40px 140px',
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          height: '100%',
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          background: 'var(--surface-canvas)',
         }}
       >
-        <DriftCodeMirror
-          mode={viewMode === 'raw' ? 'raw' : 'flow'}
-          fileId={activeFileId || null}
-          value={documentText}
-          themeMode={themeMode}
-          onChange={handleEditorChange}
-        />
-      </Stack>
-    </main>
+        <Stack
+          direction="vertical"
+          style={{
+            maxWidth: 720,
+            width: '100%',
+            minHeight: '100%',
+            margin: '0 auto',
+            padding: '2.5rem 2.5rem 8rem',
+          }}
+        >
+          {documentText.length < 512 && /^(?:# [^\n]*)?\s*$/.test(documentText) && (
+            <Starters editorRef={editorRef} />
+          )}
+          <DriftCodeMirror
+            editorRef={editorRef}
+            mode={viewMode === 'raw' ? 'raw' : 'flow'}
+            fileId={activeFileId || null}
+            value={documentText}
+            themeMode={themeMode}
+            onChange={handleEditorChange}
+          />
+        </Stack>
+      </main>
+    </Stack>
   );
 };

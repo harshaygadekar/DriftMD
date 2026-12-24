@@ -12,7 +12,11 @@ import {
 } from './driftExtension';
 import { findBlocks } from './idleStateMachine';
 
-interface DriftCodeMirrorProps {
+export interface EditorHandle {
+  editorRef: React.RefObject<EditorView | null>;
+}
+
+interface DriftCodeMirrorProps extends EditorHandle {
   mode: 'flow' | 'raw';
   fileId?: string | null;
   value: string;
@@ -21,6 +25,7 @@ interface DriftCodeMirrorProps {
 }
 
 export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
+  editorRef: viewRef,
   mode,
   fileId = null,
   value,
@@ -28,7 +33,6 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
   onChange,
 }) => {
   const containerRef = useRef<HTMLElement | null>(null);
-  const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const valueRef = useRef(value);
@@ -76,7 +80,7 @@ export const DriftCodeMirror: React.FC<DriftCodeMirrorProps> = ({
     };
     // Recreate cleanly when switching between Flow/Raw modes or between notes so
     // CM6 undo history, idle state machine, and settled block state never leak across files.
-  }, [mode, fileId]);
+  }, [mode, fileId, viewRef]);
 
   // Sync external document updates (e.g., watcher sync or async file load) without leaking into undo history.
   useEffect(() => {

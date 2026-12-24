@@ -412,11 +412,13 @@
   }
 
   .drift-prose h1 {
+    padding-bottom: .75rem;
+    border-bottom: thin solid var(--accent-sage-border);
     font-size: 26px;
     font-weight: 600;
     line-height: 1.28;
     letter-spacing: -0.025em;
-    margin: 0 0 16px;
+    margin: 0;
     color: var(--text-primary);
   }
 
@@ -1022,4 +1024,131 @@
   .drift-settle-wash {
     animation: none;
   }
+}
+
+.drift-brand {
+  flex: 1;
+  font-size: 1.125rem;
+  letter-spacing: -.04em;
+}
+
+.drift-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+}
+
+.drift-empty h1 {
+  color: var(--text-primary);
+  font-size: 1.5rem;
+}
+
+.drift-writing-tools {
+  flex-shrink: 0;
+  background: var(--surface-canvas);
+  border-bottom: thin solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.drift-writing-tools [role="group"] > * + * {
+  border-inline-start: thin solid var(--border-strong);
+  padding-inline-start: .5rem;
+}
+
+.drift-writing-tools button {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: 2rem;
+  height: 1.875rem;
+  border-radius: .375rem;
+  color: color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary));
+}
+
+.drift-writing-tools button:is(:hover, :focus-visible) {
+  color: var(--accent-sage);
+  background: var(--accent-sage-soft);
+}
+
+.drift-section-label,
+.drift-outline bdi {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+
+.drift-section-label {
+  font: 600 .67rem var(--font-sans);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+
+.drift-outline {
+  border-top: thin solid var(--border-subtle);
+  max-height: 26%;
+  flex-shrink: 0;
+}
+
+.drift-outline nav {
+  overflow-y: auto;
+}
+
+.drift-outline button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: .5rem;
+  padding: .45rem;
+  border-radius: .375rem;
+  font: 400 .78rem var(--font-sans);
+  color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
+  cursor: pointer;
+}
+
+.drift-outline button:hover,
+.drift-file-row-actions button:hover {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+.drift-outline small {
+  font-family: var(--font-mono);
+  color: var(--accent-sage);
+}
+
+.drift-demo {
+  flex-shrink: 0;
+  border-top: thin solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent-sage-soft) 35%, transparent);
+}
+
+.drift-active-dot {
+  width: .45rem;
+  height: .45rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  margin-inline: .24rem;
+  background: var(--accent-sage);
+}
+
+.drift-waves {
+  stroke: var(--accent-sage);
+  fill: none;
+  opacity: .65;
+  margin-bottom: .375rem;
+}
+
+@media (max-height: 49rem) {
+  .drift-demo > svg { display: none; }
+}
+
+@media (max-height: 42rem) {
+  .drift-sidebar .drift-demo { display: none; }
 }
