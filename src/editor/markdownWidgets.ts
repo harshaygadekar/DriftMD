@@ -330,6 +330,7 @@ function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | n
 // Before auto-format fences a pasted script, Markdown consumes escapes such as
 // \. in bare regex assignments. Keep those lines literal, not ordinary prose.
 function preserveRegexLiterals(node: MdastNode, markdown: string) {
+  if (node.type === 'table') return;
   if (node.type === 'text' && node.value?.includes('=') && node.position) {
     const original = markdown.slice(node.position.start.offset, node.position.end.offset);
     if (!original.includes('\\')) return;

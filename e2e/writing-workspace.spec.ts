@@ -50,3 +50,14 @@ test('Split preserves literal regex escapes and jumps to the rendered heading', 
     .getByRole('button', { name: /Layer 1/ }).click();
   await expect(preview.getByRole('heading', { name: /Layer 1/ })).toBeFocused();
 });
+
+test('Split respects Markdown pipe escaping inside regex table cells', async ({ page }) => {
+  await page.goto('/');
+  await sidebar.fileItem(page, 'patterns.md').waitFor();
+  await page.keyboard.press('Control+3');
+  await canvas.cmContent(page).click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('| Pattern |\n| --- |\n| test = /a\\|b/ |');
+  await page.keyboard.press('Control+2');
+  await expect(page.getByLabel('Rendered Markdown preview').getByRole('cell')).toHaveText('test = /a|b/');
+});
