@@ -93,12 +93,16 @@ pub(super) fn validate_polish(raw_text: &str, output: &str) -> Result<String, St
     }
 
     // Never let a model silently drop or rewrite a detected snippet.
-    let mut remaining = cleaned.as_str();
-    for block in raw_text.split("```").skip(1).step_by(2) {
-        let Some((_, rest)) = remaining.split_once(&format!("```{block}```")) else {
-            return Err("Ollama changed code".to_string());
-        };
-        remaining = rest;
+    fn fenced_lines(text: &str) -> impl Iterator<Item = &str> {
+        let mut inside = false;
+        text.lines().filter(move |line| {
+            let marker = line.trim_start().starts_with("```");
+            inside ^= marker;
+            inside || marker
+        })
+    }
+    if !fenced_lines(raw_text).eq(fenced_lines(&cleaned)) {
+        return Err("Ollama changed code".to_string());
     }
     if cleaned.lines().filter(|l| !l.trim().is_empty()).count()
         < raw_text.lines().filter(|l| !l.trim().is_empty()).count()

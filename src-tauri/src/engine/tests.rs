@@ -668,3 +668,9 @@ fn heading_conversion_preserves_fenced_template_literal() {
     assert!(res.changed);
     assert!(res.markdown.ends_with(code));
 }
+
+#[test]
+fn inline_fence_marker_does_not_block_polish() {
+    let note = "Use ``` to open a fence.";
+    assert!(crate::engine::ollama::validate_polish(note, note).is_ok());
+}
