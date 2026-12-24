@@ -35,6 +35,14 @@ fn control_flow_code_re() -> &'static Regex {
     })
 }
 
+fn example_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(?i:ex(?:ample)?):\s*((?:(?:async\s+)?function\b.*\(|(?:const|let|var)\s+\w+\s*=|\([^)]*\)\s*=>).*)$")
+            .expect("valid regex")
+    })
+}
+
 fn standalone_call_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -92,6 +100,7 @@ pub fn warm_up() {
     let _ = assignment_code_re();
     let _ = control_flow_code_re();
     let _ = standalone_call_re();
+    let _ = example_re();
     let _ = css_rule_re();
     let _ = html_tag_re();
     let _ = inline_code_re();
@@ -141,9 +150,15 @@ pub fn apply_code_detection(
         }
 
         // Check for standalone or multi-line code block.
-        if is_code_block_line(trimmed) {
+        let example = example_re().captures(trimmed).and_then(|caps| caps.get(1));
+        if example.is_some() || is_code_block_line(trimmed) {
             let mut j = i;
             let mut code_lines: Vec<&str> = Vec::new();
+            if let Some(snippet) = example {
+                out.push(trimmed[..snippet.start()].trim_end().to_string());
+                code_lines.push(snippet.as_str());
+                j += 1;
+            }
             while j < lines.len() {
                 let cur = lines[j];
                 let cur_trimmed = cur.trim();
@@ -292,7 +307,10 @@ fn is_code_continuation_line(line: &str, existing_code: &[&str]) -> bool {
     // Indented continuation or JSON key-value or closing bracket inside a code block.
     let indented = line.starts_with("  ") || line.starts_with('\t');
     let json_prop = trimmed.starts_with('"') && trimmed.contains("\":");
-    indented || json_prop || trimmed == "}" || trimmed == "};" || trimmed == "]" || trimmed == ");"
+    let closes_call = trimmed.strip_suffix('}').is_some_and(|call| {
+        standalone_call_re().is_match(call.trim_end())
+    });
+    closes_call || indented || json_prop || trimmed == "}" || trimmed == "};" || trimmed == "]" || trimmed == ");"
 }
 
 fn looks_like_prose_sentence(trimmed: &str) -> bool {

@@ -1,0 +1,15 @@
+2. validate → check user input before saving
+methods: Regex + .test(), .match(), .trim()
+/*
+  emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+  return emailPattern.test(rawEmail.trim())
+*/
+
+but how do you know
+that
+/*
+the thing which happens to us is not gonna happen?
+ex: function ()=>{
+console.log(hrsh)}
+
+hi

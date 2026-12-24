@@ -8,7 +8,6 @@ import {
 import type { IdlePhase, IdleSnapshot } from '../editor/idleStateMachine';
 import {
   invokeCheckOllamaStatus,
-  invokeConvertDocument,
   invokeLoadConfig,
   invokeSaveConfig,
 } from '../utils/tauriIpc';
@@ -405,27 +404,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   triggerFormatDocument: async () => {
-    const actions = get().editorActions;
-    if (actions) {
-      await actions.formatDocument();
-      return;
-    }
-    const state = get();
-    if (!state.documentText.trim()) return;
-    const res = await invokeConvertDocument(
-      state.documentText,
-      state.getConversionConfig(),
-      state.languageHint,
-    );
-    if (res.fallbackNote) {
-      state.showStatusNote(res.fallbackNote);
-    }
-    if (res.detectedLanguage) {
-      state.setDetectedLanguage(res.detectedLanguage);
-    }
-    if (res.changed && res.markdown !== state.documentText) {
-      state.setDocumentText(res.markdown);
-      state.showStatusNote('Formatted document');
-    }
+    await get().editorActions?.formatDocument();
   },
 }));

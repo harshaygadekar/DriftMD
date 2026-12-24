@@ -464,6 +464,16 @@
     color: var(--text-secondary);
   }
 
+  .drift-prose p,
+  .drift-prose li {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .drift-cm-host--raw .cm-focused .cm-line.cm-activeLine {
+    background: var(--accent-sage-soft);
+  }
+
   .drift-prose p {
     font-size: 15px;
     line-height: 1.7;

@@ -46,6 +46,10 @@ const ShikiSourcePane: React.FC<ShikiSourcePaneProps> = ({
       const doc = parser.parseFromString(html, 'text/html');
       const pre = doc.body.querySelector('pre');
       if (pre) {
+        // Shiki separates spans with newlines; block-level lines already break.
+        pre.querySelector('code')?.childNodes.forEach((node) => {
+          if (node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) node.remove();
+        });
         host.replaceChildren(pre);
       }
     };
@@ -149,7 +153,59 @@ export const SplitWatchView: React.FC = () => {
 
   useEffect(() => {
     setIsEditingSource(false);
-  }, [watchedSourcePath]);
+    return () => {
+      editSeqRef.current++;
+      if (editTimerRef.current !== null) clearTimeout(editTimerRef.current);
+    };
+  }, [activeFileId, watchedSourcePath]);
+
+  useEffect(() => {
+    const editor = useEditorStore.getState();
+    let undo: { before: string; after: string } | null = null;
+    const apply = (text: string) => {
+      editor.setDocumentText(text);
+      useWorkspaceStore.getState().scheduleAutoSave(text);
+    };
+    const format = async (polish = false) => {
+      const state = useEditorStore.getState();
+      const before = state.documentText;
+      if (!before.trim()) return;
+      const seq = ++editSeqRef.current;
+      const config = state.getConversionConfig();
+      if (polish) config.engineMode = 'local_ollama';
+      try {
+        const res = await invokeConvertDocument(before, config, state.languageHint);
+        if (seq !== editSeqRef.current || useEditorStore.getState().documentText !== before) return;
+        if (res.detectedLanguage) editor.setDetectedLanguage(res.detectedLanguage);
+        if (res.changed) {
+          undo = { before, after: res.markdown };
+          apply(res.markdown);
+          editor.showUndoBanner(1);
+        }
+        editor.showStatusNote(res.fallbackNote ?? (res.changed ? 'Formatted note' : 'No changes needed'));
+      } catch {
+        if (seq === editSeqRef.current) editor.showStatusNote('Formatting failed · note unchanged');
+      }
+    };
+    editor.registerEditorActions({
+      forceConvert: () => void format(),
+      formatDocument: () => format(),
+      undoFormat: () => {
+        if (!undo || undo.after !== useEditorStore.getState().documentText) return false;
+        apply(undo.before);
+        undo = null;
+        return true;
+      },
+    });
+    const unsubscribe = useEditorStore.subscribe((next, prev) => {
+      if (next.aiPolishRequestId !== prev.aiPolishRequestId) void format(true);
+    });
+    return () => {
+      unsubscribe();
+      editor.registerEditorActions(null);
+      editor.dismissUndoBanner();
+    };
+  }, [activeFileId]);
 
   useEffect(() => {
     return () => {
@@ -172,17 +228,23 @@ export const SplitWatchView: React.FC = () => {
     editTimerRef.current = setTimeout(() => {
       editTimerRef.current = null;
       const editorState = useEditorStore.getState();
-      if (editorState.pauseLocked) return;
+      if (seq !== editSeqRef.current || editorState.pauseLocked ||
+          !editorState.autoFormatEnabled || editorState.isManualMode) return;
+      // The file watcher applies Ollama after saving; avoid two generation requests.
+      if (editorState.engineMode === 'local_ollama' && !useWorkspaceStore.getState().isDemoWorkspace) return;
       void invokeConvertDocument(
         nextContent,
         editorState.getConversionConfig(),
         langHint,
       ).then((res) => {
         if (seq !== editSeqRef.current) return;
-        if (useEditorStore.getState().pauseLocked) return;
-        if (res.changed) {
-          useEditorStore.getState().setDocumentText(res.markdown);
-        }
+        const current = useEditorStore.getState();
+        if (current.pauseLocked || current.documentText !== editorState.documentText ||
+            useWorkspaceStore.getState().watchedSourceContent !== nextContent) return;
+        current.setDocumentText(res.markdown);
+        if (res.fallbackNote) current.showStatusNote(res.fallbackNote);
+      }).catch(() => {
+        if (seq === editSeqRef.current) editorState.showStatusNote('Source preview failed');
       });
     }, 250);
   };
