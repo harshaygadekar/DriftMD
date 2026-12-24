@@ -63,3 +63,46 @@ for (const mode of ['Raw', 'Split'] as const) {
     await checkPreview(splitView.renderedPreview(page));
   });
 }
+
+for (const mode of ['Raw', 'Split'] as const) {
+  test(`${mode} Ctrl+Z restores the last format after the banner fades`, async ({ page }) => {
+    await installTauriMock(page);
+    await waitForAppReady(page, { url: '/' });
+    await titlebar.viewModeRadio(page, 'Raw').click();
+    await canvas.cmContent(page).click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(note);
+    if (mode === 'Split') await titlebar.viewModeRadio(page, mode).click();
+    await page.getByRole('button', { name: 'Format note', exact: true }).click();
+    const banner = statusBar.undoBanner(page);
+    await expect(banner).toBeVisible();
+    await expect(banner).toBeHidden({ timeout: 6500 });
+    await page.keyboard.press('Control+z');
+    if (mode === 'Split') await titlebar.viewModeRadio(page, 'Raw').click();
+    await expect.poll(async () =>
+      (await canvas.cmContent(page).locator('.cm-line').allTextContents()).join('\n')
+    ).toBe(note);
+  });
+}
+
+for (const moveCaret of [false, true]) {
+  test(`Flow settles a paste ending in blank lines ${moveCaret ? 'after caret movement' : 'without any keystroke'}`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await installTauriMock(page, { initialConfig: { idleTimeoutMs: 1000 } });
+    await waitForAppReady(page, { url: '/' });
+    await canvas.cmContent(page).click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    await page.evaluate(text => navigator.clipboard.writeText(text), note + '\n\n');
+    await page.keyboard.press('Control+v');
+    // A selection update in the trailing whitespace must not discard the paste.
+    if (moveCaret) await page.keyboard.press('ArrowLeft');
+    await expect(statusBar.undoBanner(page)).toBeVisible();
+    await checkPreview(canvas.flowEditorHost(page));
+    expect(await getTauriCalls(page, 'convert_block')).toHaveLength(1);
+    await page.keyboard.press('Control+z');
+    await expect(statusBar.undoBanner(page)).toBeHidden();
+    await titlebar.viewModeRadio(page, 'Raw').click();
+    expect((await canvas.cmContent(page).locator('.cm-line').allTextContents()).join('\n')).toBe(note + '\n\n');
+  });
+}

@@ -16,17 +16,6 @@ import { useWorkspaceStore } from './store/workspaceStore';
 import { applyDocumentTheme, driftTheme } from './theme/driftTheme';
 import { listenSourceFileUpdated } from './utils/tauriIpc';
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
-}
-
 function isFormInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -48,7 +37,6 @@ export const App: React.FC = () => {
 
   const hydrateConfig = useEditorStore((s) => s.hydrateConfig);
   const togglePauseLocked = useEditorStore((s) => s.togglePauseLocked);
-  const undoBannerVisible = useEditorStore((s) => s.undoBanner.visible);
   const triggerUndoFormat = useEditorStore((s) => s.triggerUndoFormat);
   const triggerForceConvert = useEditorStore((s) => s.triggerForceConvert);
   const triggerAiPolish = useEditorStore((s) => s.triggerAiPolish);
@@ -181,15 +169,32 @@ export const App: React.FC = () => {
         setViewMode('raw', window.innerWidth);
         return;
       }
+    };
 
-      if (key === 'z' && !e.shiftKey && undoBannerVisible && !isEditableTarget(e.target)) {
+    // WebViews can deliver native undo as beforeinput rather than a key binding.
+    // Leave ordinary typing history to CodeMirror and form controls.
+    const handleUndo = (e: KeyboardEvent | InputEvent) => {
+      if (e.defaultPrevented || e.isComposing || commandPaletteOpen || settingsOpen ||
+          isFormInputTarget(e.target)) return;
+      if (e instanceof KeyboardEvent) {
+        if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey ||
+            e.key.toLowerCase() !== 'z') return;
+      } else if (e.inputType !== 'historyUndo' || !e.cancelable) return;
+
+      if (triggerUndoFormat(true)) {
         e.preventDefault();
-        triggerUndoFormat();
+        e.stopPropagation();
       }
     };
 
+    window.addEventListener('keydown', handleUndo, true);
+    window.addEventListener('beforeinput', handleUndo, true);
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleUndo, true);
+      window.removeEventListener('beforeinput', handleUndo, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [
     commandPaletteOpen,
     openFolderDialog,
@@ -202,7 +207,6 @@ export const App: React.FC = () => {
     triggerAiPolish,
     triggerForceConvert,
     triggerUndoFormat,
-    undoBannerVisible,
   ]);
 
   return (

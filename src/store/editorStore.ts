@@ -26,7 +26,7 @@ export function countWords(text: string): number {
 }
 
 export interface EditorActionsBridge {
-  undoFormat: () => boolean;
+  undoFormat: (latestOnly?: boolean) => boolean;
   forceConvert: () => void;
   formatDocument: () => Promise<void>;
 }
@@ -101,7 +101,7 @@ export interface EditorState {
   showStatusNote: (note: string) => void;
   clearStatusNote: () => void;
   registerEditorActions: (actions: EditorActionsBridge | null) => void;
-  triggerUndoFormat: () => boolean;
+  triggerUndoFormat: (latestOnly?: boolean) => boolean;
   triggerForceConvert: () => void;
   triggerAiPolish: () => void;
   triggerFormatDocument: () => Promise<void>;
@@ -385,10 +385,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   registerEditorActions: (actions) => set({ editorActions: actions }),
 
-  triggerUndoFormat: () => {
+  triggerUndoFormat: (latestOnly) => {
     const actions = get().editorActions;
     if (!actions) return false;
-    const ok = actions.undoFormat();
+    const ok = actions.undoFormat(latestOnly);
     if (ok) {
       get().dismissUndoBanner();
     }

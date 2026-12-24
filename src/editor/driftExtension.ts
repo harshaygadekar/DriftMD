@@ -439,7 +439,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         this.view = view;
         rawPluginInstance = this;
         useEditorStore.getState().registerEditorActions({
-          undoFormat: () => this.performFormatUndo(),
+          undoFormat: (latestOnly) => this.performFormatUndo(latestOnly),
           forceConvert: () => {
             void this.formatEntireDocument();
           },
@@ -464,9 +464,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         void this.formatEntireDocument({ engineModeOverride: 'local_ollama', showAiNote: true });
       }
 
-      performFormatUndo(): boolean {
+      performFormatUndo(latestOnly = false): boolean {
         const rec = this.lastFormatUndo;
-        if (!rec) return false;
+        if (!rec || (latestOnly && !rec.isLatestEdit)) return false;
 
         let ok = false;
         if (rec.isLatestEdit) {
@@ -613,7 +613,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     private unsubStore: () => void;
     private docVersion = 0;
     private lastFormatUndo: FormatUndoRecord | null = null;
-    private pending: DocumentBlock | null = null;
+    // Preserve the edited extent for selection updates, without sending outer blank lines to the formatter.
+    private pending: (DocumentBlock & { editFrom: number; editTo: number }) | null = null;
     private lastPushedSnapKey: string | null = null;
     private destroyed = false;
 
@@ -672,7 +673,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       });
 
       useEditorStore.getState().registerEditorActions({
-        undoFormat: () => this.performFormatUndo(),
+        undoFormat: (latestOnly) => this.performFormatUndo(latestOnly),
         forceConvert: () => this.performForceConvert(),
         formatDocument: () => this.performFormatDocument(),
       });
@@ -748,7 +749,11 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         const first = touched[0];
         const last = touched[touched.length - 1];
         this.pending = first && last ? {
-          ...first, to: last.to, text: docText.slice(first.from, last.to),
+          ...first,
+          to: last.to,
+          text: docText.slice(first.from, last.to),
+          editFrom: Math.min(first.from, from),
+          editTo: Math.max(last.to, to),
         } : null;
         const snap = this.machine.onEdit(this.pending?.id ?? null, now);
         this.pushIdleSnapshot(snap);
@@ -757,7 +762,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           this.ensureTicking();
         }
       } else if (update.selectionSet) {
-        if (this.pending && (head < this.pending.from || head > this.pending.to)) {
+        if (this.pending && (head < this.pending.editFrom || head > this.pending.editTo)) {
           this.pending = null;
         }
         const snap = this.machine.onSelectionChange(this.pending?.id ?? activeBlock?.id ?? null, now);
@@ -768,9 +773,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       }
     }
 
-    public performFormatUndo(): boolean {
+    public performFormatUndo(latestOnly = false): boolean {
       const rec = this.lastFormatUndo;
-      if (!rec) return false;
+      if (!rec || (latestOnly && !rec.isLatestEdit)) return false;
 
       let ok = false;
       if (rec.isLatestEdit) {
@@ -794,6 +799,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       if (ok) {
         this.lastFormatUndo = null;
+        this.pending = null;
         const docText = this.view.state.doc.toString();
         const block = findBlockAtPos(docText, this.view.state.selection.main.head);
         const snap = this.machine.onFormatUndo(block?.id ?? null);
