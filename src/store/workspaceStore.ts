@@ -628,7 +628,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     if (payload.sourcePath !== state.watchedSourcePath ||
         payload.targetMdPath.toLowerCase() !== state.getActiveFile()?.path.toLowerCase()) return;
-    if (sources.hasPending() && state.watchedSourceContent !== payload.sourceContent) return;
+    if ((pendingPreview || sources.hasPending()) && state.watchedSourceContent !== payload.sourceContent) return;
     set({
       watchedSourceContent: payload.sourceContent,
       lastWatchSyncAt: Date.now(),
