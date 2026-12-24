@@ -38,7 +38,7 @@ fn control_flow_code_re() -> &'static Regex {
 fn example_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(?i:ex(?:ample)?):\s*((?:(?:async\s+)?function\b.*\(|(?:const|let|var)\s+\w+\s*=|\([^)]*\)\s*=>).*)$")
+        Regex::new(r"^(?i:ex(?:ample)?):\s*((?:(?:async\s+)?function\b\s*(?:[\w$]+\s*)?\(|(?:const|let|var)\s+\w+\s*=|\([^)]*\)\s*=>).*)$")
             .expect("valid regex")
     })
 }

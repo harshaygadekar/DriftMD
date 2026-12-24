@@ -674,3 +674,10 @@ fn inline_fence_marker_does_not_block_polish() {
     let note = "Use ``` to open a fence.";
     assert!(crate::engine::ollama::validate_polish(note, note).is_ok());
 }
+
+#[test]
+fn prose_example_is_not_a_function_definition() {
+    let note = "Example: function names like trim() describe behavior.";
+    let res = convert_block(&make_req(note, None, ConversionConfig::default()));
+    assert!(!res.markdown.contains("```"));
+}
