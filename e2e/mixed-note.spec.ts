@@ -129,7 +129,7 @@ test('Split Ctrl+Z cannot revert a newer sync with identical Markdown', async ({
 
 for (const headingReview of ['apply', 'keep'] as const) {
   test(`Local AI previews the heading before choosing ${headingReview}`, async ({ page }) => {
-    await installTauriMock(page, { ollamaOnline: true, headingReview });
+    await installTauriMock(page, { ollamaOnline: true, suggestHeading: true });
     await waitForAppReady(page, { url: '/' });
     await titlebar.viewModeRadio(page, 'Raw').click();
     const editor = canvas.cmContent(page);
@@ -137,8 +137,11 @@ for (const headingReview of ['apply', 'keep'] as const) {
     await page.keyboard.press('Control+a');
     await page.keyboard.insertText('Deployment checklist');
     await page.keyboard.press('Control+Shift+A');
-    await expect.poll(async () => (await getTauriCalls(page, 'plugin:dialog|message'))[0]?.args?.message)
-      .toBe('Before: Deployment checklist\nAfter: ## Deployment checklist');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('## Deployment checklist');
+    await dialog.getByRole('button', {
+      name: headingReview === 'apply' ? 'Apply heading' : 'Keep original',
+    }).click();
     if (headingReview === 'apply') {
       await expect(editor).toHaveText('## Deployment checklist');
       await page.keyboard.press('Control+z');
@@ -149,11 +152,11 @@ for (const headingReview of ['apply', 'keep'] as const) {
   });
 }
 
-test('an accepted heading cannot overwrite a newer revision', async ({ page }) => {
+test('a stale heading cannot overwrite a newer revision', async ({ page }) => {
   await installTauriMock(page, {
     ollamaOnline: true,
-    headingReview: 'apply',
-    commandDelayMs: { 'plugin:dialog|message': 800 },
+    suggestHeading: true,
+    commandDelayMs: { 'convert_document': 800 },
   });
   await waitForAppReady(page, { url: '/' });
   await titlebar.viewModeRadio(page, 'Raw').click();
@@ -162,10 +165,11 @@ test('an accepted heading cannot overwrite a newer revision', async ({ page }) =
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('Deployment checklist');
   await page.keyboard.press('Control+Shift+A');
-  await expect.poll(async () => (await getTauriCalls(page, 'plugin:dialog|message')).length).toBe(1);
+  await expect.poll(async () => (await getTauriCalls(page, 'convert_document')).length).toBe(1);
   await page.keyboard.insertText(' updated');
-  // Wait beyond the delayed affirmative dialog response.
+  // Wait beyond the delayed suggestion.
   await page.waitForTimeout(1000);
+  await expect(page.getByRole('dialog')).toBeHidden();
   await expect(editor).toHaveText('Deployment checklist updated');
   await expect(statusBar.undoBanner(page)).toBeHidden();
 });

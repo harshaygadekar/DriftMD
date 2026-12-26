@@ -40,7 +40,7 @@ export interface TauriMockOptions {
   links?: Record<string, string>;
   /** Whether `check_ollama_status` reports Ollama online and `local_ollama` skips fallback. */
   ollamaOnline?: boolean;
-  headingReview?: "apply" | "keep";
+  suggestHeading?: boolean;
   /** Artificial latency (ms) applied to IPC calls (global number or per-command map). */
   commandDelayMs?: number | Record<string, number>;
   /** Inject rejections for specific IPC command names (command -> error message). */
@@ -56,7 +56,7 @@ interface InternalMockState {
   files: Record<string, string>;
   links: Record<string, string>;
   ollamaOnline: boolean;
-  headingReview?: "apply" | "keep";
+  suggestHeading?: boolean;
   commandDelayMs: number | Record<string, number>;
   failCommands: Record<string, string>;
   isMaximized: boolean;
@@ -253,7 +253,7 @@ export async function installTauriMock(
       options.pickedFolderPath === undefined ? workspaceRoot : options.pickedFolderPath,
     files: normalizeSeededFiles(workspaceRoot, options.files),
     links: normalizeSeededLinks(workspaceRoot, options.links),
-    headingReview: options.headingReview,
+    suggestHeading: options.suggestHeading,
     ollamaOnline: options.ollamaOnline ?? false,
     commandDelayMs: options.commandDelayMs ?? 0,
     failCommands: { ...(options.failCommands ?? {}) },
@@ -631,7 +631,7 @@ export async function installTauriMock(
         blockId,
         markdown: changed ? markdown : rawText,
         detectedLanguage,
-        suggestHeading: Boolean(initialState.headingReview && !changed &&
+        suggestHeading: Boolean(initialState.suggestHeading && !changed &&
           config.engineMode === 'local_ollama' && state.ollamaOnline),
         rulesApplied: Array.from(rules),
         durationMs,
@@ -891,9 +891,6 @@ export async function installTauriMock(
 
         case 'check_ollama_status':
           return state.ollamaOnline;
-
-        case 'plugin:dialog|message':
-          return initialState.headingReview === 'apply' ? 'Apply heading' : 'Keep original';
 
         case 'plugin:dialog|open':
           return state.pickedFolderPath;

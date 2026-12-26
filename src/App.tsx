@@ -5,6 +5,8 @@ import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Theme } from '@astryxdesign/core/theme';
 import { CommandPalette } from './components/CommandPalette';
+import { HeadingPreview } from './components/HeadingPreview';
+import { useHeadingPreview } from './utils/headingPreview';
 import { MainCanvas } from './components/MainCanvas';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { Sidebar } from './components/Sidebar';
@@ -107,7 +109,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || useHeadingPreview.getState()) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
@@ -183,7 +185,7 @@ export const App: React.FC = () => {
     // WebViews can deliver native undo as beforeinput rather than a key binding.
     // Leave ordinary typing history to CodeMirror and form controls.
     const handleUndo = (e: KeyboardEvent | InputEvent) => {
-      if (e.defaultPrevented || e.isComposing || commandPaletteOpen || settingsOpen ||
+      if (useHeadingPreview.getState() || e.defaultPrevented || e.isComposing || commandPaletteOpen || settingsOpen ||
           isFormInputTarget(e.target)) return;
       if (e instanceof KeyboardEvent) {
         if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey ||
@@ -287,6 +289,7 @@ export const App: React.FC = () => {
           </aside>
         ) : null}
 
+        <HeadingPreview />
         <CommandPalette />
         <SettingsDrawer />
       </Stack>

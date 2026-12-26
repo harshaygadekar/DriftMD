@@ -1,6 +1,13 @@
 import { canPromoteTitle } from '../editor/markdownWidgets';
-import { confirm } from '@tauri-apps/plugin-dialog';
+import { create } from 'zustand';
 import type { ConvertBlockResponse } from '../types/ipc';
+
+interface Preview {
+  title: string;
+  finish: (accepted: boolean) => void;
+}
+
+export const useHeadingPreview = create<Preview | null>(() => null);
 
 export async function reviewHeading(
   source: string,
@@ -11,10 +18,15 @@ export async function reviewHeading(
   if (!result.suggestHeading || result.changed) return result;
   const title = source.split(/\r?\n/, 1)[0];
   if (!canPromoteTitle(documentText, from, title)) return result;
-  const accepted = await confirm(`Before: ${title}\nAfter: ## ${title}`, {
-    title: 'Local AI · Make this a heading?',
-    okLabel: 'Apply heading',
-    cancelLabel: 'Keep original',
+  if (useHeadingPreview.getState()) return result;
+  const accepted = await new Promise<boolean>(resolve => {
+    useHeadingPreview.setState({
+      title,
+      finish: (decision) => {
+        useHeadingPreview.setState(null, true);
+        resolve(decision);
+      },
+    });
   });
   return accepted
     ? { ...result, markdown: '## ' + source, changed: true }
