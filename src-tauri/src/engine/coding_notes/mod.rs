@@ -30,10 +30,17 @@ async fn evaluate(method: Method<'_>) {
     };
     let mut seen = std::collections::HashSet::new();
     let mut training = std::collections::HashSet::new();
-    for line in classifier::TITLES.lines().chain(classifier::KEEP.lines()) {
+    for line in classifier::TITLES
+        .lines()
+        .chain(classifier::KEEP.lines())
+        .chain(include_str!("extra_titles.txt").lines())
+        .chain(include_str!("extra_keep.txt").lines())
+    {
+        assert!(ollama::candidate(line), "{line}");
         assert!(training.insert(line.to_lowercase()), "duplicate: {line}");
     }
-    let mut combined = [0; 2];
+    let mut timings = Vec::new();
+    let mut rows = Vec::new();
     for (set, data) in SETS {
         let cases: Vec<(&str, bool, String)> = serde_json::from_str(data).unwrap();
         let mut totals = [0; 2];
@@ -49,7 +56,11 @@ async fn evaluate(method: Method<'_>) {
             let rules = convert_block(&req);
             let candidate = !rules.changed && ollama::candidate(&raw);
             eligible[i] += usize::from(candidate);
+            let start = std::time::Instant::now();
             let mut result = convert_block_with_engine(req).await;
+            if candidate && matches!(method, Method::Ollama(_)) {
+                timings.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
             if candidate {
                 result.suggest_heading = match method {
                     Method::Trained => classifier::classify(&raw) == ollama::Choice::Heading,
@@ -80,25 +91,39 @@ async fn evaluate(method: Method<'_>) {
                 println!("{name} {set} {id}: other rules {:?}", rules.rules_applied);
             }
             promoted[i] += usize::from(hit);
+            if matches!(method, Method::Instant) {
+                rows.push((set, id, raw, heading, candidate, hit));
+            }
             if hit != heading {
                 println!("{name} {set} {id}: expected heading={heading}, got {hit}");
             }
         }
         println!("{name} {set} [keep, heading]: total={totals:?} eligible={eligible:?} promoted={promoted:?}");
         assert!(totals.iter().all(|&n| n > 0));
-        for i in 0..2 {
-            combined[i] += promoted[i];
+        if matches!(method, Method::Trained) {
+            let expected = match set {
+                "public" => [0, 7],
+                "handwritten" => [0, 2],
+                "willison" => [1, 11],
+                _ => panic!("missing baseline for {set}"),
+            };
+            assert_eq!(promoted, expected, "{set}");
         }
         if matches!(method, Method::Instant) {
             assert_eq!(promoted[0], 0);
         }
     }
-    if matches!(method, Method::Trained) {
-        assert_eq!(
-            combined,
-            [1, 20],
-            "review disagreements before changing the benchmark"
+    if timings.len() >= 2 {
+        let (first, warm) = timings.split_first_mut().unwrap();
+        warm.sort_by(f64::total_cmp);
+        let median = (warm[(warm.len() - 1) / 2] + warm[warm.len() / 2]) / 2.0;
+        println!(
+            "{name} first ms={first} warm median ms={median} repeats={}",
+            warm.len()
         );
+    }
+    if matches!(method, Method::Instant) && std::env::var_os("DRIFTMD_EXPORT_CASES").is_some() {
+        println!("CASES {}", serde_json::to_string(&rows).unwrap());
     }
 }
 
@@ -111,6 +136,12 @@ async fn instant() {
 async fn offline_comparison() {
     evaluate(Method::TitleCase).await;
     evaluate(Method::Trained).await;
+}
+
+#[tokio::test]
+#[ignore = "requires local Ollama with qwen2.5:3b unloaded"]
+async fn time_qwen() {
+    evaluate(Method::Ollama("qwen2.5:3b")).await;
 }
 
 #[tokio::test]

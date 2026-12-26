@@ -11,7 +11,7 @@ To also compare with Ollama, start it locally and install both tags:
 ```sh
 ollama pull qwen3:0.6b
 ollama pull qwen2.5:3b
-cargo test --manifest-path src-tauri/Cargo.toml --lib coding_notes -- --include-ignored --nocapture --test-threads=1
+cargo test --manifest-path src-tauri/Cargo.toml --lib coding_notes::local_models -- --ignored --nocapture --test-threads=1
 ```
 
 The normal suite compares Local Instant, an all-words-capitalized heuristic
@@ -23,7 +23,72 @@ A positive prediction means a rule created a heading or the model suggested
 one. Count every suggestion, before the UI's context check or user approval.
 KEEP means no **new heading**, not necessarily no other deterministic formatting.
 
-## Local experiment
+## DistilBERT experiment
+
+**Don't switch engines.** On the public sets DistilBERT matched the
+capitalization rule's 19/36 titles but suggested changing 3/36 negatives
+instead of 1/36. Instant had no false prompts. The false positives were
+“deduplication trick via”, “annotations by default” and terminal output
+“Installing dependencies”. The uncased tokenizer discards the strongest
+cue in the Branchaud titles. The model found more handwritten titles, but
+the goal was to beat simple methods without more false suggestions.
+
+| Source | DistilBERT hits / false prompts |
+| --- | ---: |
+| Branchaud | 5 / 2 |
+| Willison | 14 / 1 |
+| Handwritten | 7 / 0 |
+
+| Local CPU path | First decision | Median of next 71 |
+| --- | ---: | ---: |
+| DistilBERT | 73 ms | 15 ms |
+| Qwen2.5 3B | 9,267 ms | 1,788 ms |
+
+One sequential pass per model over the same 72 eligible lines in the
+same order on a two-vCPU Linux VM. DistilBERT starts after Python imports,
+including local tokenizer and model load; warm calls include tokenization
+and inference. Qwen starts with Ollama 0.40.26 running, model 357c53fb659c
+unloaded, and includes the Rust converter, HTTP and constrained generation.
+Neither measures editor or process startup; filesystem caches weren't
+flushed. These are path timings, not a controlled model-only comparison.
+Qwen returned no public headings or false positives, and found three
+handwritten titles with one false positive, including rule outcomes.
+
+Fine-tuned all 66,955,010 parameters of the sequence classifier initialized
+from [DistilBERT base uncased](https://huggingface.co/distilbert/distilbert-base-uncased/tree/12040accade4e8a0f71eabdb258fecc2e7e948be)
+with a fresh binary head. Used the 89 examples below plus 266 original
+examples in extra_titles.txt and extra_keep.txt (160 titles and 195 KEEP
+total). These are manually labeled synthetic scenarios checked by the agent,
+not independent human review. Removed four further exact overlaps before
+training. The held-out sets were known from the baseline comparison, not
+used as optimization data. Pretraining exposure is unknown. No tuning on
+these results; use new authors before iterating.
+
+Three epochs, seed 42, batch 16, AdamW at 3e-5, gradient norm clipped at 1,
+argmax over KEEP and HEADING. No decoding or editing. Rust exports the rule
+outcome and eligibility for every case. Only eligible first lines reach
+the tokenizer; other cases retain the rule outcome. The weights are local,
+not bundled in DriftMD. To reproduce from the repo root on Linux (Python
+3.10 in a disposable virtual environment):
+
+```sh
+pip install torch==2.7.1+cpu --index-url https://download.pytorch.org/whl/cpu
+pip install transformers==4.53.3 numpy==2.2.6
+work=$(mktemp -d)
+dir=src-tauri/src/engine/coding_notes
+mkdir "$work/base"
+for file in config.json tokenizer.json tokenizer_config.json vocab.txt model.safetensors; do
+  curl -fsSL "https://huggingface.co/distilbert/distilbert-base-uncased/resolve/12040accade4e8a0f71eabdb258fecc2e7e948be/$file" -o "$work/base/$file"
+done
+python "$dir/distil.py" "$work/model" --train "$work/base"
+DRIFTMD_EXPORT_CASES=1 cargo test --manifest-path src-tauri/Cargo.toml --lib coding_notes::instant -- --nocapture > "$work/out"
+sed -n 's/^CASES //p' "$work/out" > "$work/cases.json"
+python "$dir/distil.py" "$work/model" --predict "$work/cases.json"
+# With Ollama running and qwen2.5:3b installed but not resident:
+cargo test --manifest-path src-tauri/Cargo.toml --lib coding_notes::time_qwen -- --ignored --nocapture
+```
+
+## Logistic regression baseline
 
 I wrote and checked 40 title and 49 KEEP examples (titles.txt and keep.txt)
 for this experiment, not user-reviewed or mined from public notes. They
