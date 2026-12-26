@@ -65,7 +65,8 @@ export function canPromoteTitle(doc: string, from: number, title: string): boole
     if (metadata) {
       if (marker === metadata || (metadata === '---' && marker === '...')) metadata = '';
     } else if ((i === 0 && (marker === '---' || marker === '+++')) ||
-        (marker === '---' && !preceding[i - 1]?.trim() && preceding[i + 1]?.trim())) {
+        (marker === '---' && !preceding[i - 1]?.trim() &&
+          /^[^:#]+:(?:\s|$)/.test(preceding[i + 1] ?? ''))) {
       metadata = marker;
     }
   }
