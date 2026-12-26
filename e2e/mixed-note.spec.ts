@@ -31,7 +31,7 @@ for (const engineMode of ['local_instant', 'local_ollama'] as const) {
     await page.keyboard.type('hi');
     await expect(statusBar.undoBanner(page)).toBeVisible();
     const calls = await getTauriCalls(page, 'convert_block');
-    expect(calls.at(-1)?.args?.req).toMatchObject({ rawText: note, config: { engineMode } });
+    expect(calls.at(-1)?.args?.req).toMatchObject({ rawText: note, config: { engineMode: 'local_instant' } });
     await checkPreview(canvas.flowEditorHost(page));
 
     await titlebar.viewModeRadio(page, 'Split').click();

@@ -948,7 +948,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         if (snap.shouldConvert) {
           const block = this.pending;
           if (block) {
-            void this.runConversion(block);
+            void this.runConversion(block, { engineModeOverride: 'local_instant' });
           } else {
             this.machine.onConversionCancelled();
           }
