@@ -797,3 +797,6 @@ async fn compare_formatters() {
         }
     }
 }
+
+#[path = "coding_notes/mod.rs"]
+mod coding_notes;
