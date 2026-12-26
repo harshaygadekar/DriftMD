@@ -64,10 +64,12 @@ export function canPromoteTitle(doc: string, from: number, title: string): boole
     const marker = line.trimEnd();
     if (metadata) {
       if (marker === metadata || (metadata === '---' && marker === '...')) metadata = '';
-    } else if ((i === 0 && (marker === '---' || marker === '+++')) ||
-        (marker === '---' && !preceding[i - 1]?.trim() &&
-          /^[^:#]+:(?:\s|$)/.test(preceding[i + 1] ?? ''))) {
+    } else if (i === 0 && (marker === '---' || marker === '+++')) {
       metadata = marker;
+    } else if (marker === '---' && !preceding[i - 1]?.trim()) {
+      let next = i + 1;
+      while (next < preceding.length && /^\s*(?:#|$)/.test(preceding[next])) next++;
+      if (/^(?:-|[^:#]+:)(?:\s|$)/.test(preceding[next] ?? '')) metadata = marker;
     }
   }
   if (metadata) return false;
