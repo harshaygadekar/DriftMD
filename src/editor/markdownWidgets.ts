@@ -58,7 +58,10 @@ const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
 export function canPromoteTitle(doc: string, from: number, title: string): boolean {
   // The block may sit inside a larger structure invisible to the block converter.
-  if (from && /^(---|\+\+\+)\s*$/m.test(doc.slice(0, from))) return false;
+  const preceding = doc.slice(0, from).split('\n');
+  const marker = preceding[0].trimEnd();
+  if ((marker === '---' || marker === '+++') &&
+      !preceding.slice(1).some(line => line.trimEnd() === marker)) return false;
   const before = markdownParser.parse(doc).children;
   const index = before.findIndex(node => node.position?.start.offset === from);
   const block = before[index];
