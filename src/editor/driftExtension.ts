@@ -524,7 +524,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             this.view.dispatch({
               changes: { from: 0, to: current.length, insert: res.markdown },
               selection: {
-                anchor: Math.min(res.markdown.length, this.view.state.selection.main.head),
+                anchor: res.suggestHeading
+                  ? this.view.state.selection.main.head + 3
+                  : Math.min(res.markdown.length, this.view.state.selection.main.head),
               },
               annotations: [
                 driftAutoFormatAnnotation.of(true),
@@ -882,7 +884,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         const changed = res.changed && res.markdown !== rawDoc;
         if (changed) {
           const head = this.view.state.selection.main.head;
-          const anchor = head === rawDoc.length ? res.markdown.length : Math.min(res.markdown.length, head);
+          const anchor = res.suggestHeading ? head + 3
+            : head === rawDoc.length ? res.markdown.length : Math.min(res.markdown.length, head);
           this.view.dispatch({
             changes: { from: 0, to: rawDoc.length, insert: res.markdown },
             selection: { anchor },
@@ -1008,7 +1011,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         if (changed) {
           const nextDoc = currentDoc.slice(0, targetBlock.from) + res.markdown + currentDoc.slice(targetBlock.to);
           const head = this.view.state.selection.main.head;
-          const anchor = head >= targetBlock.to
+          const anchor = res.suggestHeading
+            ? head + (head >= targetBlock.from ? 3 : 0)
+            : head >= targetBlock.to
             ? head + res.markdown.length - targetBlock.text.length
             : Math.min(head, targetBlock.from + res.markdown.length);
           this.view.dispatch({
