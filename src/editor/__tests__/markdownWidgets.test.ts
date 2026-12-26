@@ -89,6 +89,7 @@ describe('canPromoteTitle', () => {
       '---\n\nRelease notes\n\n---',
       'First line\nRelease notes',
       'Release notes\n---',
+      'Intro.\n\n---\nkeywords:\n-\n\nRelease notes\n\n...',
       '    Release notes',
       '> Release notes',
     ]) {
