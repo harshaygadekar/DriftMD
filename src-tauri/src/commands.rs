@@ -91,6 +91,8 @@ pub struct ConvertBlockResponse {
     pub changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_note: Option<String>,
+    #[serde(default)]
+    pub suggest_heading: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,18 +456,12 @@ pub fn save_config_to_path(path: &Path, config: &ConversionConfig) -> Result<(),
 pub async fn convert_block_with_engine(req: ConvertBlockRequest) -> ConvertBlockResponse {
     let mut tier1 = engine::convert_block(&req);
 
-    if req.config.engine_mode == EngineMode::LocalOllama && !req.raw_text.trim().is_empty() {
-        match ollama::polish_with_ollama(&tier1.markdown, &req.config).await {
-            Ok(polished) => {
-                let normalized_raw = req.raw_text.replace("\r\n", "\n").replace('\r', "\n");
-                let changed = polished.trim() != normalized_raw.trim();
-                tier1.markdown = polished;
-                tier1.changed = changed;
-                if !tier1.rules_applied.iter().any(|r| r == "ollama_polish") {
-                    tier1.rules_applied.push("ollama_polish".to_string());
-                }
-                tier1.fallback_note = None;
-            }
+    if req.config.engine_mode == EngineMode::LocalOllama
+        && !tier1.changed
+        && ollama::candidate(&req.raw_text)
+    {
+        match ollama::classify(&req.raw_text, &req.config).await {
+            Ok(choice) => tier1.suggest_heading = choice == ollama::Choice::Heading,
             Err(reason) => {
                 tier1.fallback_note = Some(format!("{reason} · using Local Instant"));
             }

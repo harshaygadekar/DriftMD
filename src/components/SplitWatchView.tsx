@@ -1,3 +1,4 @@
+import { reviewHeading } from '../utils/headingPreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Unlink, FileCode2, BookOpen } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
@@ -174,7 +175,9 @@ export const SplitWatchView: React.FC = () => {
       const config = state.getConversionConfig();
       if (polish) config.engineMode = 'local_ollama';
       try {
-        const res = await invokeConvertDocument(before, config, state.languageHint);
+        const result = await invokeConvertDocument(before, config, state.languageHint);
+        if (seq !== editSeqRef.current || useEditorStore.getState().documentText !== before) return;
+        const res = await reviewHeading(before, result);
         if (seq !== editSeqRef.current || useEditorStore.getState().documentText !== before) return;
         if (res.detectedLanguage) editor.setDetectedLanguage(res.detectedLanguage);
         if (res.changed) {
@@ -204,10 +207,16 @@ export const SplitWatchView: React.FC = () => {
     };
     const unsubscribeWorkspace = useWorkspaceStore.subscribe((next, prev) => {
       // A new source revision can produce identical Markdown.
-      if (next.lastWatchSyncAt !== prev.lastWatchSyncAt) invalidateUndo();
+      if (next.lastWatchSyncAt !== prev.lastWatchSyncAt) {
+        editSeqRef.current++;
+        invalidateUndo();
+      }
     });
     const unsubscribe = useEditorStore.subscribe((next, prev) => {
-      if (next.documentText !== prev.documentText) invalidateUndo();
+      if (next.documentText !== prev.documentText) {
+        editSeqRef.current++;
+        invalidateUndo();
+      }
       if (next.aiPolishRequestId !== prev.aiPolishRequestId) void format(true);
     });
     return () => {
@@ -241,11 +250,9 @@ export const SplitWatchView: React.FC = () => {
       const editorState = useEditorStore.getState();
       if (seq !== editSeqRef.current || editorState.pauseLocked ||
           !editorState.autoFormatEnabled || editorState.isManualMode) return;
-      // The file watcher applies Ollama after saving; avoid two generation requests.
-      if (editorState.engineMode === 'local_ollama' && !useWorkspaceStore.getState().isDemoWorkspace) return;
       void invokeConvertDocument(
         nextContent,
-        editorState.getConversionConfig(),
+        { ...editorState.getConversionConfig(), engineMode: 'local_instant' },
         langHint,
       ).then((res) => {
         if (seq !== editSeqRef.current) return;

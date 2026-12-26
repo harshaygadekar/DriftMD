@@ -12,7 +12,6 @@ import type {
 } from '../types/ipc';
 import {
   invokeCreateNote,
-  invokeConvertDocument,
   invokeOpenWorkspaceFolder,
   invokeReadFile,
   invokeRenameOrDeleteNote,
@@ -654,25 +653,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
       return;
     }
-    let markdown = payload.convertedMarkdown;
-    let note = `Synced from ${state.watchedSourceName ?? 'source'}`;
-    if (editor.engineMode === 'local_ollama') {
-      try {
-        const res = await invokeConvertDocument(markdown, editor.getConversionConfig(), editor.languageHint);
-        markdown = res.markdown;
-        note = res.fallbackNote ?? note;
-      } catch {
-        note = 'Ollama unavailable · using Local Instant';
-      }
-      const current = useEditorStore.getState();
-      const workspace = get();
-      if (
-        current.pauseLocked || current.isManualMode || !current.autoFormatEnabled ||
-        current.engineMode !== editor.engineMode || current.documentText !== editor.documentText ||
-        workspace.activeFileId !== state.activeFileId || workspace.watchedSourcePath !== payload.sourcePath ||
-        workspace.watchedSourceContent !== payload.sourceContent
-      ) return;
-    }
+    // Background sync uses the watcher's deterministic conversion only.
+    const markdown = payload.convertedMarkdown;
+    const note = `Synced from ${state.watchedSourceName ?? 'source'}`;
     editor.setDocumentText(markdown);
     get().scheduleAutoSave(markdown);
     editor.showStatusNote(note);

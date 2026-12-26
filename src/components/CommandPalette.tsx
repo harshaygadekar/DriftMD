@@ -131,7 +131,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'action-ai-polish',
         group: 'Actions',
-        label: 'Polish with Local AI (Ollama)',
+        label: 'Preview heading with Local AI (Ollama)',
         hint: 'Ctrl+Shift+A',
         icon: <Sparkles size={14} strokeWidth={1.65} />,
         run: triggerAiPolish,

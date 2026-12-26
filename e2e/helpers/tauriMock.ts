@@ -40,6 +40,7 @@ export interface TauriMockOptions {
   links?: Record<string, string>;
   /** Whether `check_ollama_status` reports Ollama online and `local_ollama` skips fallback. */
   ollamaOnline?: boolean;
+  suggestHeading?: boolean;
   /** Artificial latency (ms) applied to IPC calls (global number or per-command map). */
   commandDelayMs?: number | Record<string, number>;
   /** Inject rejections for specific IPC command names (command -> error message). */
@@ -55,6 +56,7 @@ interface InternalMockState {
   files: Record<string, string>;
   links: Record<string, string>;
   ollamaOnline: boolean;
+  suggestHeading?: boolean;
   commandDelayMs: number | Record<string, number>;
   failCommands: Record<string, string>;
   isMaximized: boolean;
@@ -251,6 +253,7 @@ export async function installTauriMock(
       options.pickedFolderPath === undefined ? workspaceRoot : options.pickedFolderPath,
     files: normalizeSeededFiles(workspaceRoot, options.files),
     links: normalizeSeededLinks(workspaceRoot, options.links),
+    suggestHeading: options.suggestHeading,
     ollamaOnline: options.ollamaOnline ?? false,
     commandDelayMs: options.commandDelayMs ?? 0,
     failCommands: { ...(options.failCommands ?? {}) },
@@ -615,9 +618,7 @@ export async function installTauriMock(
 
       let fallbackNote: string | undefined;
       if (config.engineMode === 'local_ollama') {
-        if (state.ollamaOnline) {
-          rules.add('ollama_polish');
-        } else {
+        if (!state.ollamaOnline) {
           fallbackNote = 'Ollama offline — using Local Instant';
         }
       }
@@ -630,6 +631,8 @@ export async function installTauriMock(
         blockId,
         markdown: changed ? markdown : rawText,
         detectedLanguage,
+        suggestHeading: Boolean(initialState.suggestHeading && !changed &&
+          config.engineMode === 'local_ollama' && state.ollamaOnline),
         rulesApplied: Array.from(rules),
         durationMs,
         changed,

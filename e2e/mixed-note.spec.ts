@@ -31,7 +31,7 @@ for (const engineMode of ['local_instant', 'local_ollama'] as const) {
     await page.keyboard.type('hi');
     await expect(statusBar.undoBanner(page)).toBeVisible();
     const calls = await getTauriCalls(page, 'convert_block');
-    expect(calls.at(-1)?.args?.req).toMatchObject({ rawText: note, config: { engineMode } });
+    expect(calls.at(-1)?.args?.req).toMatchObject({ rawText: note, config: { engineMode: 'local_instant' } });
     await checkPreview(canvas.flowEditorHost(page));
 
     await titlebar.viewModeRadio(page, 'Split').click();
@@ -125,4 +125,51 @@ test('Split Ctrl+Z cannot revert a newer sync with identical Markdown', async ({
   await page.keyboard.press('Control+z');
   await titlebar.viewModeRadio(page, 'Raw').click();
   await expect(canvas.cmContent(page)).toContainText('## Layer 1: Cleaning');
+});
+
+for (const headingReview of ['apply', 'keep'] as const) {
+  test(`Local AI previews the heading before choosing ${headingReview}`, async ({ page }) => {
+    await installTauriMock(page, { ollamaOnline: true, suggestHeading: true });
+    await waitForAppReady(page, { url: '/' });
+    await titlebar.viewModeRadio(page, 'Raw').click();
+    const editor = canvas.cmContent(page);
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('Deployment checklist');
+    await page.keyboard.press('Control+Shift+A');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('## Deployment checklist');
+    await dialog.getByRole('button', {
+      name: headingReview === 'apply' ? 'Apply heading' : 'Keep original',
+    }).click();
+    if (headingReview === 'apply') {
+      await expect(editor).toHaveText('## Deployment checklist');
+      await page.keyboard.press('Control+z');
+    } else {
+      await expect(statusBar.root(page)).toContainText('Note unchanged');
+    }
+    await expect(editor).toHaveText('Deployment checklist');
+  });
+}
+
+test('a stale heading cannot overwrite a newer revision', async ({ page }) => {
+  await installTauriMock(page, {
+    ollamaOnline: true,
+    suggestHeading: true,
+    commandDelayMs: { 'convert_document': 800 },
+  });
+  await waitForAppReady(page, { url: '/' });
+  await titlebar.viewModeRadio(page, 'Raw').click();
+  const editor = canvas.cmContent(page);
+  await editor.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('Deployment checklist');
+  await page.keyboard.press('Control+Shift+A');
+  await expect.poll(async () => (await getTauriCalls(page, 'convert_document')).length).toBe(1);
+  await page.keyboard.insertText(' updated');
+  // Wait beyond the delayed suggestion.
+  await page.waitForTimeout(1000);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(editor).toHaveText('Deployment checklist updated');
+  await expect(statusBar.undoBanner(page)).toBeHidden();
 });

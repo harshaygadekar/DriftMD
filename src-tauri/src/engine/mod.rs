@@ -30,6 +30,7 @@ pub fn convert_block(req: &ConvertBlockRequest) -> ConvertBlockResponse {
             rules_applied: Vec::new(),
             duration_ms: elapsed_ms(start),
             changed: false,
+            suggest_heading: false,
             fallback_note: None,
         };
     }
@@ -78,6 +79,7 @@ pub fn convert_block(req: &ConvertBlockRequest) -> ConvertBlockResponse {
         rules_applied,
         duration_ms: elapsed_ms(start),
         changed,
+        suggest_heading: false,
         fallback_note: None,
     }
 }

@@ -56,6 +56,35 @@ export function sanitizeUrl(rawUrl: string | undefined | null): string | null {
 
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
+export function canPromoteTitle(doc: string, from: number, title: string): boolean {
+  // The block may sit inside a larger structure invisible to the block converter.
+  const preceding = doc.slice(0, from).split('\n');
+  let metadata = '';
+  for (const [i, line] of preceding.entries()) {
+    const marker = line.trimEnd();
+    if (metadata) {
+      if (marker === metadata || (metadata === '---' && marker === '...')) metadata = '';
+    } else if (i === 0 && (marker === '---' || marker === '+++')) {
+      metadata = marker;
+    } else if (marker === '---' && !preceding[i - 1]?.trim()) {
+      let next = i + 1;
+      while (next < preceding.length && /^\s*(?:#|$)/.test(preceding[next])) next++;
+      if (/^(?!-\s)[^:#]+:(?:\s|$)/.test(preceding[next] ?? '')) metadata = marker;
+    }
+  }
+  if (metadata) return false;
+  const before = markdownParser.parse(doc).children;
+  const index = before.findIndex(node => node.position?.start.offset === from);
+  const block = before[index];
+  if (block?.type !== 'paragraph' || block.position?.end.offset !== from + title.length ||
+      doc.slice(from, from + title.length) !== title) return false;
+  const after = markdownParser.parse(doc.slice(0, from) + '## ' + doc.slice(from)).children;
+  const promoted = after[index];
+  return promoted?.type === 'heading' && promoted.depth === 2 &&
+    after.length === before.length && after.every((node, i) =>
+      i === index || node.type === before[i].type);
+}
+
 function headingText(node: MdastNode): string {
   return node.value ?? node.children?.map(headingText).join('') ?? '';
 }

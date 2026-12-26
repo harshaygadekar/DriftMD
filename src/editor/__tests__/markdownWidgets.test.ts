@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import { estimateClickOffset, sanitizeUrl } from '../markdownWidgets';
+import { canPromoteTitle, estimateClickOffset, sanitizeUrl } from '../markdownWidgets';
 
 interface MinimalNode {
   type: string;
@@ -78,5 +78,27 @@ describe('remark fence parsing for code cards', () => {
     expect(codeNodes[0].value).toBe('print("tilde")');
     expect(codeNodes[1].lang).toBe('md');
     expect(codeNodes[1].value).toContain('```js\nconst nested = true;\n```');
+  });
+});
+
+describe('canPromoteTitle', () => {
+  it('only promotes top-level standalone paragraphs', () => {
+    const title = 'Release notes';
+    for (const doc of [
+      '~~~js\n\nRelease notes\n\n~~~',
+      '---\n\nRelease notes\n\n---',
+      'First line\nRelease notes',
+      'Release notes\n---',
+      'Intro.\n\n---\nkeywords:\n-\n\nRelease notes\n\n...',
+      'Intro.\n\n---\n# metadata\n\n# labels\nkeywords:\n-\n\nRelease notes\n\n...',
+      '    Release notes',
+      '> Release notes',
+    ]) {
+      expect(canPromoteTitle(doc, doc.indexOf(title), title)).toBe(false);
+    }
+    const doc = '---\ntitle: test\n---\n\nIntro.\n\n---\nBody text\n\nRelease notes\n\nMore here.';
+    expect(canPromoteTitle(doc, doc.indexOf(title), title)).toBe(true);
+    const list = 'Intro.\n\n---\n- Status: ready\n- Next step\n\nRelease notes';
+    expect(canPromoteTitle(list, list.indexOf(title), title)).toBe(true);
   });
 });
