@@ -98,5 +98,7 @@ describe('canPromoteTitle', () => {
     }
     const doc = '---\ntitle: test\n---\n\nIntro.\n\n---\nBody text\n\nRelease notes\n\nMore here.';
     expect(canPromoteTitle(doc, doc.indexOf(title), title)).toBe(true);
+    const list = 'Intro.\n\n---\n- Status: ready\n- Next step\n\nRelease notes';
+    expect(canPromoteTitle(list, list.indexOf(title), title)).toBe(true);
   });
 });

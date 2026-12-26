@@ -69,7 +69,7 @@ export function canPromoteTitle(doc: string, from: number, title: string): boole
     } else if (marker === '---' && !preceding[i - 1]?.trim()) {
       let next = i + 1;
       while (next < preceding.length && /^\s*(?:#|$)/.test(preceding[next])) next++;
-      if (/^(?:-|[^:#]+:)(?:\s|$)/.test(preceding[next] ?? '')) metadata = marker;
+      if (/^(?!-\s)[^:#]+:(?:\s|$)/.test(preceding[next] ?? '')) metadata = marker;
     }
   }
   if (metadata) return false;
