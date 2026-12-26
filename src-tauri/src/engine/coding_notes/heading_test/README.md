@@ -28,3 +28,29 @@ notes and had heading markers removed; no other wording was changed.
 
 The even split does not match real notes, where most lines are not titles,
 so expect a different share of wrong suggestions in use.
+
+## Results
+
+Scored once, on 2026-12-26, after the labels were committed.
+
+| Predictor | Wrong calls | Missed titles | Wrong suggestions |
+|---|---|---|---|
+| Local Instant | 497/1000 | 496/500 | 1/500 |
+| Capitalization rule | 386/1000 | 385/500 | 1/500 |
+| Current model (`classifier.rs`) | 420/1000 | 419/500 | 1/500 |
+
+Totals are the same with context blanked, because these three read only
+`text`. As in the app, the rule and the model run only on lines that pass
+`ollama::candidate`, and Local Instant's own headings count for all three.
+
+## Score a candidate
+
+```sh
+cd src-tauri/src/engine/coding_notes/heading_test
+python score.py python existing.py trained   # instant, title-case or trained
+python score.py path/to/candidate --its-args
+```
+
+The command reads `[{"id","text","before","after"}]` on stdin and writes
+`[{"id","heading": bool}]` on stdout. It never receives the label or source.
+A line it declines must be returned as `false`.
