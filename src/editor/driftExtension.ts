@@ -1,3 +1,4 @@
+import { reviewHeading } from '../utils/headingPreview';
 import {
   Annotation,
   Compartment,
@@ -509,7 +510,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           ? { ...baseConfig, engineMode: opts.engineModeOverride }
           : baseConfig;
         try {
-          const res = await invokeConvertDocument(current, config, store.languageHint);
+          const result = await invokeConvertDocument(current, config, store.languageHint);
+          if (this.destroyed || this.docVersion !== capturedVersion) return;
+          const res = await reviewHeading(current, result);
           if (this.destroyed || this.docVersion !== capturedVersion) {
             return;
           }
@@ -553,7 +556,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           if (res.fallbackNote) {
             store.showStatusNote(res.fallbackNote);
           } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
-            store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+            store.showStatusNote(changed ? 'Formatting applied' : 'Note unchanged');
           } else if (!changed) {
             store.showStatusNote('No changes needed');
           }
@@ -864,7 +867,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         : baseConfig;
 
       try {
-        const res = await invokeConvertDocument(rawDoc, config, store.languageHint);
+        const result = await invokeConvertDocument(rawDoc, config, store.languageHint);
+        if (this.destroyed || this.docVersion !== capturedVersion) return;
+        const res = await reviewHeading(rawDoc, result);
 
         if (this.destroyed || this.docVersion !== capturedVersion) {
           return;
@@ -918,7 +923,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         if (res.fallbackNote) {
           store.showStatusNote(res.fallbackNote);
         } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
-          store.showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+          store.showStatusNote(changed ? 'Formatting applied' : 'Note unchanged');
         } else if (!changed) {
           store.showStatusNote('No changes needed');
         }
@@ -974,12 +979,16 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         : baseConfig;
 
       try {
-        const res = await invokeConvertBlock({
+        const result = await invokeConvertBlock({
           blockId: targetBlock.id,
           rawText: targetBlock.text,
           languageHint: store.languageHint,
           config,
         });
+        if (this.destroyed || this.docVersion !== capturedVersion) return;
+        const res = await reviewHeading(
+          targetBlock.text, result, this.view.state.doc.toString(), targetBlock.from,
+        );
 
         if (this.destroyed || this.docVersion !== capturedVersion) return;
         this.pending = null;
@@ -1068,7 +1077,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         if (res.fallbackNote) {
           useEditorStore.getState().showStatusNote(res.fallbackNote);
         } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
-          useEditorStore.getState().showStatusNote(changed ? 'Polished with Local AI' : 'No changes needed');
+          useEditorStore.getState().showStatusNote(changed ? 'Formatting applied' : 'Note unchanged');
         }
       } catch {
         if (!this.destroyed && this.docVersion === capturedVersion) {

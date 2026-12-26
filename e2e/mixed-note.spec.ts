@@ -126,3 +126,46 @@ test('Split Ctrl+Z cannot revert a newer sync with identical Markdown', async ({
   await titlebar.viewModeRadio(page, 'Raw').click();
   await expect(canvas.cmContent(page)).toContainText('## Layer 1: Cleaning');
 });
+
+for (const headingReview of ['apply', 'keep'] as const) {
+  test(`Local AI previews the heading before choosing ${headingReview}`, async ({ page }) => {
+    await installTauriMock(page, { ollamaOnline: true, headingReview });
+    await waitForAppReady(page, { url: '/' });
+    await titlebar.viewModeRadio(page, 'Raw').click();
+    const editor = canvas.cmContent(page);
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('Deployment checklist');
+    await page.keyboard.press('Control+Shift+A');
+    await expect.poll(async () => (await getTauriCalls(page, 'plugin:dialog|message'))[0]?.args?.message)
+      .toBe('Before: Deployment checklist\nAfter: ## Deployment checklist');
+    if (headingReview === 'apply') {
+      await expect(editor).toHaveText('## Deployment checklist');
+      await page.keyboard.press('Control+z');
+    } else {
+      await expect(statusBar.root(page)).toContainText('Note unchanged');
+    }
+    await expect(editor).toHaveText('Deployment checklist');
+  });
+}
+
+test('an accepted heading cannot overwrite a newer revision', async ({ page }) => {
+  await installTauriMock(page, {
+    ollamaOnline: true,
+    headingReview: 'apply',
+    commandDelayMs: { 'plugin:dialog|message': 800 },
+  });
+  await waitForAppReady(page, { url: '/' });
+  await titlebar.viewModeRadio(page, 'Raw').click();
+  const editor = canvas.cmContent(page);
+  await editor.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('Deployment checklist');
+  await page.keyboard.press('Control+Shift+A');
+  await expect.poll(async () => (await getTauriCalls(page, 'plugin:dialog|message')).length).toBe(1);
+  await page.keyboard.insertText(' updated');
+  // Wait beyond the delayed affirmative dialog response.
+  await page.waitForTimeout(1000);
+  await expect(editor).toHaveText('Deployment checklist updated');
+  await expect(statusBar.undoBanner(page)).toBeHidden();
+});

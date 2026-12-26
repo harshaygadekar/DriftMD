@@ -56,6 +56,21 @@ export function sanitizeUrl(rawUrl: string | undefined | null): string | null {
 
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
+export function canPromoteTitle(doc: string, from: number, title: string): boolean {
+  // The block may sit inside a larger structure invisible to the block converter.
+  if (from && /^(---|\+\+\+)\s*$/m.test(doc.slice(0, from))) return false;
+  const before = markdownParser.parse(doc).children;
+  const index = before.findIndex(node => node.position?.start.offset === from);
+  const block = before[index];
+  if (block?.type !== 'paragraph' || block.position?.end.offset !== from + title.length ||
+      doc.slice(from, from + title.length) !== title) return false;
+  const after = markdownParser.parse(doc.slice(0, from) + '## ' + doc.slice(from)).children;
+  const promoted = after[index];
+  return promoted?.type === 'heading' && promoted.depth === 2 &&
+    after.length === before.length && after.every((node, i) =>
+      i === index || node.type === before[i].type);
+}
+
 function headingText(node: MdastNode): string {
   return node.value ?? node.children?.map(headingText).join('') ?? '';
 }

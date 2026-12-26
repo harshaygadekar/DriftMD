@@ -184,13 +184,13 @@ test.describe('CI Perf Baseline, Ollama Polish & New UX Features', () => {
     await page.keyboard.type(' responsive-after-fallback');
     await expect(editor).toContainText('responsive-after-fallback');
 
-    // Verify Command Palette exposes "Polish with Local AI (Ollama)" and dispatches local_ollama.
+    // Verify Command Palette exposes "Preview heading with Local AI (Ollama)" and dispatches local_ollama.
     await clearTauriCalls(page);
     await page.keyboard.press('Control+k');
     await expect(commandPalette.root(page)).toBeVisible();
-    await commandPalette.input(page).fill('Polish with Local AI');
+    await commandPalette.input(page).fill('Preview heading with Local AI');
 
-    const polishOption = commandPalette.item(page, /Polish with Local AI \(Ollama\)/i);
+    const polishOption = commandPalette.item(page, /Preview heading with Local AI \(Ollama\)/i);
     await expect(polishOption).toBeVisible();
     await polishOption.click();
     await expect(commandPalette.root(page)).toBeHidden();

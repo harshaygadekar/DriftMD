@@ -34,7 +34,7 @@ const SHORTCUTS: ReadonlyArray<{ label: string; keys: string }> = [
   { label: 'Flow / Split / Raw', keys: 'Ctrl+1 / 2 / 3' },
   { label: 'Pause Lock', keys: 'Ctrl+Shift+P' },
   { label: 'Force Convert Block', keys: 'Ctrl+Shift+Enter' },
-  { label: 'Polish active block with Local AI', keys: 'Ctrl+Shift+A' },
+  { label: 'Preview heading with Local AI', keys: 'Ctrl+Shift+A' },
   { label: 'Undo Last Format', keys: 'Ctrl+Z' },
   { label: 'Open Settings', keys: 'Ctrl+,' },
 ];

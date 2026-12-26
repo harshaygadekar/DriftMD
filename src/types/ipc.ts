@@ -43,6 +43,7 @@ export interface ConvertBlockResponse {
   durationMs: number;
   changed: boolean;
   fallbackNote?: string;
+  suggestHeading?: boolean;
 }
 
 export interface WorkspaceFile {

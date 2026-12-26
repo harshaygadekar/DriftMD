@@ -4,7 +4,6 @@ use crate::commands::{
     scan_workspace_folder, ConversionConfig, ConvertBlockRequest, ConvertBlockResponse, EngineMode,
     HistorySnapshot, WorkspaceFile,
 };
-use crate::engine::ollama::strip_outer_markdown_fence;
 use crate::engine::{convert_block, convert_document, warm_up};
 use crate::watcher::extract_and_convert_source;
 
@@ -337,6 +336,7 @@ fn ipc_structs_serialize_with_exact_camel_case_contract() {
         rules_applied: vec!["heading_h2".to_string()],
         duration_ms: 0.25,
         changed: true,
+        suggest_heading: false,
         fallback_note: None,
     };
     let resp_val = serde_json::to_value(&resp).expect("serialize response");
@@ -465,12 +465,7 @@ export function clean(s) {
 }
 
 #[test]
-fn ollama_fence_cleaner_and_graceful_tier1_fallback_when_offline() {
-    assert_eq!(
-        strip_outer_markdown_fence("```markdown\n## Heading\n```"),
-        "## Heading"
-    );
-
+fn ollama_graceful_tier1_fallback_when_offline() {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async {
         let mut cfg = ConversionConfig::default();
@@ -478,9 +473,9 @@ fn ollama_fence_cleaner_and_graceful_tier1_fallback_when_offline() {
         // A closed port can time out instead of refusing immediately on Windows.
         cfg.ollama_url = "http://127.0.0.1:1".to_string();
 
-        let res = convert_block_with_engine(make_req("Layer 1: Fallback Check", Some("js"), cfg)).await;
-        assert_eq!(res.markdown, "## Layer 1: Fallback Check");
-        assert!(res.changed);
+        let res = convert_block_with_engine(make_req("Fallback Check", Some("js"), cfg)).await;
+        assert_eq!(res.markdown, "Fallback Check");
+        assert!(!res.changed);
         assert!(matches!(
             res.fallback_note.as_deref(),
             Some("Ollama offline · using Local Instant" | "Ollama timed out · using Local Instant")
@@ -578,13 +573,7 @@ fn note_create_and_rename_reject_empty_invalid_and_traversal_names() {
 }
 
 #[test]
-fn ollama_fence_cleaner_keeps_non_markdown_fences_and_handles_empty_model() {
-    let js_fence = "```js\nconst a = 1;\n```";
-    assert_eq!(strip_outer_markdown_fence(js_fence), js_fence);
-
-    let prefixed = "```markdownish\nhello\n```";
-    assert_eq!(strip_outer_markdown_fence(prefixed), prefixed);
-
+fn ollama_handles_empty_model() {
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async {
         let mut cfg = ConversionConfig::default();
@@ -592,8 +581,8 @@ fn ollama_fence_cleaner_keeps_non_markdown_fences_and_handles_empty_model() {
         cfg.ollama_model = "   ".to_string();
         cfg.ollama_url = "http://127.0.0.1:1".to_string();
 
-        let res = convert_block_with_engine(make_req("Layer 1: Empty Model", None, cfg)).await;
-        assert_eq!(res.markdown, "## Layer 1: Empty Model");
+        let res = convert_block_with_engine(make_req("Empty Model", None, cfg)).await;
+        assert_eq!(res.markdown, "Empty Model");
         assert!(res
             .fallback_note
             .as_deref()
@@ -618,7 +607,7 @@ fn mixed_note_keeps_prose_and_fences_labeled_javascript_once() {
 }
 
 #[tokio::test]
-async fn ollama_receives_the_fenced_note_and_returns_polished_markdown() {
+async fn ollama_heading_is_only_a_suggestion() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
@@ -643,37 +632,64 @@ async fn ollama_receives_the_fenced_note_and_returns_polished_markdown() {
         reader.read_exact(&mut data).unwrap();
         let req: serde_json::Value = serde_json::from_slice(&data).unwrap();
         let note = req["prompt"].as_str().unwrap();
-        assert!(note.contains("```js\nfunction ()=>{\nconsole.log(hrsh)}\n```"));
-        let body = serde_json::json!({"response": note.replace("but how", "But how")}).to_string();
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        assert_eq!(note, "Migration Plan");
+        assert_eq!(req["think"], false);
+        assert_eq!(
+            req["format"]["properties"]["choice"]["enum"],
+            serde_json::json!(["KEEP", "HEADING"])
+        );
+        let body = serde_json::json!({"response": r#"{"choice":"HEADING"}"#}).to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
     });
-    let res = convert_block_with_engine(make_req(MIXED_NOTE, Some("js"), cfg)).await;
+    let note = "Migration Plan\n\n```js\nconsole.log(hrsh)\n```";
+    let res = convert_block_with_engine(make_req(note, None, cfg)).await;
     server.join().unwrap();
     assert_eq!(res.fallback_note, None);
-    assert!(res.markdown.contains("But how do you know\nthat"));
+    assert_eq!(res.markdown, note);
+    assert!(!res.changed && res.suggest_heading);
 }
 
 #[test]
-fn ollama_rejects_invented_sections_and_large_single_line_rewrites() {
-    use crate::engine::ollama::validate_polish;
-    let note = "This is teh QA blue widgit.\n";
-    let invented = "# QA Blue Widget\n\n## Description\n\nA user-friendly software application.";
-    assert!(validate_polish(note, invented).is_err());
-    assert!(validate_polish(note, &format!("{note}## Features")).is_err());
-    let expanded = "This is the QA blue widget, a software application for managing daily tasks.";
-    assert!(validate_polish(note, expanded).is_err());
-    assert!(validate_polish(expanded, note).is_err());
-    let corrected = "This is the **QA blue widget**.";
-    assert_eq!(validate_polish(note, corrected).unwrap(), corrected);
+fn only_closed_choices_can_pass() {
+    use crate::engine::ollama::{parse_choice, Choice};
+    assert_eq!(parse_choice(r#"{"choice":"KEEP"}"#), Ok(Choice::Keep));
+    for output in [
+        "# QA Blue Widget\n\n## Description\n\nA user-friendly software application.",
+        "This is the **QA blue widget**.",
+        r#"{"choice":"HEADING","text":"replace"}"#,
+        r#"{"choice":"HEADING"} trailing"#,
+        r#"{"choice":"DELETE"}"#,
+        r#"["HEADING"]"#,
+        r#"{"choice":{"HEADING":null}}"#,
+        r#"{"choice":"HEADING","choice":"KEEP"}"#,
+    ] {
+        assert!(parse_choice(output).is_err());
+    }
 }
 
 #[test]
-fn ollama_rejects_dropped_lines_and_rewritten_snippets() {
-    use crate::engine::ollama::validate_polish;
-    let note = "question\nanswer\n```js\nconsole.log(hrsh)}\n```";
-    assert!(validate_polish(note, &note.replace("hrsh", "other")).is_err());
-    assert!(validate_polish(note, &note.replace("question\n", "")).is_err());
-    assert!(validate_polish(note, note).is_ok());
+fn only_isolated_plain_lines_are_candidates() {
+    use crate::engine::ollama::candidate;
+    for note in [
+        MIXED_NOTE,
+        "This is teh QA blue widgit.\n",
+        "    Code Block",
+        "Use `code`",
+        "---\nTitle Here\n---",
+        "Title Here\n---",
+        "[Look here](url)",
+        r"/^foo\s+bar$/",
+        "First line\nstill going",
+        "```\nNot Title\n```",
+    ] {
+        assert!(!candidate(note), "{note}");
+    }
 }
 
 #[test]
@@ -686,14 +702,98 @@ fn heading_conversion_preserves_fenced_template_literal() {
 }
 
 #[test]
-fn inline_fence_marker_does_not_block_polish() {
-    let note = "Use ``` to open a fence.";
-    assert!(crate::engine::ollama::validate_polish(note, note).is_ok());
-}
-
-#[test]
 fn prose_example_is_not_a_function_definition() {
     let note = "Example: function names like trim() describe behavior.";
     let res = convert_block(&make_req(note, None, ConversionConfig::default()));
     assert!(!res.markdown.contains("```"));
+}
+
+// Run in isolation after unloading both models: cargo test --lib compare_formatters -- --ignored --nocapture
+#[tokio::test]
+#[ignore = "requires local Ollama with both tags installed"]
+async fn compare_formatters() {
+    use std::time::Instant;
+    // Synthetic labels fixed before inference. Score every suggestion as if accepted.
+    let notes = [
+        ("Deployment checklist", true),
+        ("Queue Recovery", true),
+        ("Billing and refunds", true),
+        ("Known limitations", true),
+        ("Release timeline", true),
+        ("Accessibility audit", true),
+        ("Storage Requirements", true),
+        ("Incident follow up", true),
+        ("I forgot the receipt", false),
+        ("Restart the server", false),
+        ("waiting for a reply", false),
+        ("When the build", false),
+        ("Call Sam tomorrow", false),
+        ("We can ship now", false),
+        ("This still needs work", false),
+        ("Do not remove", false),
+        ("Layer 4: Scheduling", true),
+        ("Part 2: Resources", true),
+        ("This is teh QA blue widgit.\n", false),
+        ("## Existing heading", false),
+        ("Use `git status` here.", false),
+        ("Plain paragraph.\nMore text.", false),
+    ];
+    warm_up();
+    for model in ["instant", "qwen3:0.6b", "qwen2.5:3b"] {
+        let mut cfg = ConversionConfig::default();
+        if model != "instant" {
+            cfg.engine_mode = EngineMode::LocalOllama;
+            cfg.ollama_model = model.into();
+        }
+        let mut useful = 0;
+        let mut false_edits = 0;
+        let mut times = vec![];
+        for (i, (raw, heading)) in notes.iter().copied().enumerate() {
+            let req = make_req(raw, None, cfg.clone());
+            let start = Instant::now();
+            let res = convert_block_with_engine(req).await;
+            let elapsed = start.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(res.fallback_note, None);
+            if i < 16 {
+                assert!(super::ollama::candidate(raw) && !res.changed);
+                times.push(elapsed);
+            }
+            let proposed = if res.suggest_heading {
+                format!("## {raw}")
+            } else {
+                res.markdown
+            };
+            println!("{model} {i}: {elapsed:.3} ms {proposed:?}");
+            if proposed != raw {
+                assert_eq!(proposed, format!("## {raw}"));
+                if heading {
+                    useful += 1;
+                } else {
+                    false_edits += 1;
+                }
+            }
+        }
+        let req = make_req(notes[0].0, None, cfg.clone());
+        let repeat = Instant::now();
+        let repeated = convert_block_with_engine(req).await;
+        let repeat_ms = repeat.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(repeated.fallback_note, None);
+        println!("{model} repeat={repeat_ms:.3} ms");
+        let first = times.remove(0);
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{model}: useful={useful} false={false_edits} first={first:.3} median={:.3} p95={:.3}",
+            times[7], times[14]
+        );
+        let mixed = convert_block_with_engine(make_req(MIXED_NOTE, Some("js"), cfg)).await;
+        println!("mixed: {:?}", mixed.markdown);
+        assert!(!mixed.suggest_heading && mixed.fallback_note.is_none());
+        for literal in [
+            r"emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/",
+            "return emailPattern.test(rawEmail.trim())",
+            "function ()=>{\nconsole.log(hrsh)}",
+        ] {
+            assert!(mixed.markdown.contains(literal));
+        }
+    }
 }
