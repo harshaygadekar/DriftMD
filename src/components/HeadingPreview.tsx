@@ -14,7 +14,11 @@ export function HeadingPreview() {
   return (
     <Dialog isOpen onOpenChange={dismiss} padding={0} width="min(28rem, 92vw)">
       <Layout
-        header={<DialogHeader title="Heading preview" hasDivider onOpenChange={dismiss} />}
+        header={
+          <Stack paddingInline={5} paddingBlockStart={5} width="100%">
+            <DialogHeader title="Heading preview" onOpenChange={dismiss} />
+          </Stack>
+        }
         content={
           <LayoutContent padding={5}>
             <Stack gap={4} width="100%" style={{ overflowWrap: 'anywhere' }}>
