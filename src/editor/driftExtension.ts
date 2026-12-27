@@ -21,9 +21,16 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import {
+  cursorCharLeft,
+  cursorCharRight,
+  cursorLineBoundaryBackward,
+  cursorLineBoundaryForward,
+  cursorLineDown,
+  cursorLineUp,
   defaultKeymap,
   history,
   historyKeymap,
+  insertNewlineKeepIndent,
   isolateHistory,
   undo,
 } from '@codemirror/commands';
@@ -185,12 +192,80 @@ export function buildSyntaxHighlightExtension(themeMode: ThemeMode): Extension {
   );
 }
 
-interface FormatUndoRecord {
+interface FormatUndoSegment {
   from: number;
   to: number;
   rawText: string;
-  formattedText: string;
+}
+
+interface FormatUndoRecord {
+  segments: FormatUndoSegment[];
   isLatestEdit: boolean;
+}
+
+interface PendingDirtyRange {
+  from: number;
+  to: number;
+}
+
+function mergeDirtyRanges(ranges: PendingDirtyRange[]): PendingDirtyRange[] {
+  if (ranges.length <= 1) return ranges;
+  const sorted = [...ranges].sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: PendingDirtyRange[] = [{ ...sorted[0] }];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    const next = sorted[i];
+    if (next.from <= prev.to) {
+      prev.to = Math.max(prev.to, next.to);
+    } else {
+      merged.push({ ...next });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Resolves dirty offset ranges to document blocks, coalescing contiguous dirty
+ * blocks (separated only by blank lines with no untouched block in between) into
+ * one span while keeping disjoint dirty blocks separate.
+ */
+export function resolveDirtyBlockSpans(
+  docText: string,
+  ranges: PendingDirtyRange[],
+): DocumentBlock[] {
+  if (ranges.length === 0) return [];
+  const blocks = findBlocks(docText);
+  if (blocks.length === 0) return [];
+
+  const spans: DocumentBlock[] = [];
+  let runStart: DocumentBlock | null = null;
+  let runEnd: DocumentBlock | null = null;
+
+  for (const block of blocks) {
+    const isDirty = ranges.some((r) => block.to >= r.from && block.from <= r.to);
+    if (isDirty) {
+      if (!runStart) runStart = block;
+      runEnd = block;
+    } else if (runStart && runEnd) {
+      spans.push({
+        ...runStart,
+        to: runEnd.to,
+        text: docText.slice(runStart.from, runEnd.to),
+      });
+      runStart = null;
+      runEnd = null;
+    }
+  }
+
+  if (runStart && runEnd) {
+    spans.push({
+      ...runStart,
+      to: runEnd.to,
+      text: docText.slice(runStart.from, runEnd.to),
+    });
+  }
+
+  return spans;
 }
 
 function mapFormatUndoThroughUpdate(
@@ -208,13 +283,16 @@ function mapFormatUndoThroughUpdate(
     }
     if (tr.docChanged && current) {
       // Right-leaning start and left-leaning end keep insertions at either boundary outside the range.
-      const prev: FormatUndoRecord = current;
-      const nextFrom: number = tr.changes.mapPos(prev.from, 1);
-      const nextTo: number = tr.changes.mapPos(prev.to, -1);
       current = {
-        ...prev,
-        from: Math.min(nextFrom, nextTo),
-        to: Math.max(nextFrom, nextTo),
+        segments: current.segments.map((seg) => {
+          const nextFrom = tr.changes.mapPos(seg.from, 1);
+          const nextTo = tr.changes.mapPos(seg.to, -1);
+          return {
+            ...seg,
+            from: Math.min(nextFrom, nextTo),
+            to: Math.max(nextFrom, nextTo),
+          };
+        }),
         isLatestEdit: false,
       };
     }
@@ -244,31 +322,65 @@ function buildFlowDecorations(
   themeMode: ThemeMode,
   settledBlockIndex: number | null,
   justSettledIndex: number | null,
-  onUnfold: (pos: number) => void,
+  onUnfold: (pos: number, clickX?: number) => void,
 ): DecorationSet {
   const docText = state.doc.toString();
   const blocks = findBlocks(docText);
   const head = state.selection.main.head;
+  const headLine = state.doc.lineAt(head);
+  const headLineIsEmpty = headLine.text.trim().length === 0;
+  const nextLineIsBlankOrEof =
+    headLine.number === state.doc.lines ||
+    state.doc.line(headLine.number + 1).text.trim().length === 0;
   const builder = new RangeSetBuilder<Decoration>();
 
+  let headDecorated = false;
+
+  const addStandaloneEmptyActiveLine = () => {
+    builder.add(
+      headLine.from,
+      headLine.from,
+      Decoration.line({
+        attributes: {
+          class: 'drift-cm-active-line drift-cm-active-first drift-cm-active-last',
+        },
+      }),
+    );
+    headDecorated = true;
+  };
+
   for (const block of blocks) {
+    if (!headDecorated && headLineIsEmpty && headLine.from < block.from) {
+      addStandaloneEmptyActiveLine();
+    }
+
+    const startLine = state.doc.lineAt(block.from);
+    const endLine = state.doc.lineAt(block.to);
     const cursorInBlock = head >= block.from && head <= block.to;
-    const isActiveRaw = cursorInBlock && settledBlockIndex !== block.index;
+    // Keep the active block open when pressing Enter / Shift+Enter once at its end,
+    // landing on the immediately adjacent empty line (with no blank separator between).
+    const cursorOnTrailingNextLine =
+      headLineIsEmpty &&
+      headLine.number === endLine.number + 1 &&
+      nextLineIsBlankOrEof;
+    const isActiveRaw =
+      (cursorInBlock || cursorOnTrailingNextLine) && settledBlockIndex !== block.index;
 
     if (isActiveRaw) {
-      const startLine = state.doc.lineAt(block.from);
-      const endLine = state.doc.lineAt(block.to);
-
-      for (let lineNo = startLine.number; lineNo <= endLine.number; lineNo++) {
+      const activeEndLineNo = cursorOnTrailingNextLine ? headLine.number : endLine.number;
+      for (let lineNo = startLine.number; lineNo <= activeEndLineNo; lineNo++) {
         const line = state.doc.line(lineNo);
         const classes = ['drift-cm-active-line'];
         if (lineNo === startLine.number) classes.push('drift-cm-active-first');
-        if (lineNo === endLine.number) classes.push('drift-cm-active-last');
+        if (lineNo === activeEndLineNo) classes.push('drift-cm-active-last');
         builder.add(
           line.from,
           line.from,
           Decoration.line({ attributes: { class: classes.join(' ') } }),
         );
+      }
+      if (headLine.number >= startLine.number && headLine.number <= activeEndLineNo) {
+        headDecorated = true;
       }
     } else if (block.text.trim().length > 0) {
       builder.add(
@@ -287,6 +399,10 @@ function buildFlowDecorations(
     }
   }
 
+  if (!headDecorated && headLineIsEmpty) {
+    addStandaloneEmptyActiveLine();
+  }
+
   return builder.finish();
 }
 
@@ -294,16 +410,34 @@ function createFlowDecorationField(
   initialTheme: ThemeMode,
   getView: () => EditorView | null,
 ): StateField<FlowDecorationState> {
-  const handleUnfold = (pos: number) => {
+  const handleUnfold = (pos: number, clickX?: number) => {
     const view = getView();
     if (!view) return;
-    const safePos = Math.min(pos, view.state.doc.length);
+    const safePos = Math.max(0, Math.min(pos, view.state.doc.length));
     view.dispatch({
       selection: { anchor: safePos },
       effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
       scrollIntoView: true,
     });
     view.focus();
+
+    if (clickX !== undefined) {
+      const line = view.state.doc.lineAt(safePos);
+      const coords = view.coordsAtPos(line.from);
+      if (coords) {
+        const y = (coords.top + coords.bottom) / 2;
+        const hit = view.posAtCoords({ x: clickX, y }, false);
+        if (hit !== null) {
+          const clamped = Math.max(line.from, Math.min(line.to, hit));
+          if (clamped !== safePos) {
+            view.dispatch({
+              selection: { anchor: clamped },
+              scrollIntoView: true,
+            });
+          }
+        }
+      }
+    }
   };
 
   return StateField.define<FlowDecorationState>({
@@ -319,7 +453,7 @@ function createFlowDecorationField(
       let themeMode = prev.themeMode;
       let settledBlockIndex = prev.settledBlockIndex;
       let justSettledIndex = prev.justSettledIndex;
-      let needsRebuild = tr.docChanged || tr.selection !== null;
+      let needsRebuild = tr.docChanged || tr.selection != null;
 
       for (const effect of tr.effects) {
         if (effect.is(setThemeModeEffect)) {
@@ -338,8 +472,13 @@ function createFlowDecorationField(
       }
 
       // Any user typing or manual cursor movement immediately unfolds a freshly settled block.
+      // Ignore no-op DOMObserver selection syncs (same anchor & head) after Decoration.replace at EOF.
+      const selectionMoved =
+        tr.selection != null &&
+        (tr.selection.main.head !== tr.startState.selection.main.head ||
+          tr.selection.main.anchor !== tr.startState.selection.main.anchor);
       const isAutoFormat = Boolean(tr.annotation(driftAutoFormatAnnotation));
-      if (!isAutoFormat && (tr.docChanged || tr.selection !== null)) {
+      if (!isAutoFormat && (tr.docChanged || selectionMoved)) {
         if (settledBlockIndex !== null) {
           settledBlockIndex = null;
           justSettledIndex = null;
@@ -414,7 +553,7 @@ export interface DriftExtensionOptions {
 export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] {
   const extensions: Extension[] = [
     history({ minDepth: 200 }),
-    markdown(),
+    markdown({ addKeymap: false }),
     highlightCompartment.of(buildSyntaxHighlightExtension(opts.initialTheme)),
     baseEditorTheme,
     EditorView.lineWrapping,
@@ -493,11 +632,21 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           ok = undo(this.view);
         } else {
           const docLen = this.view.state.doc.length;
-          const safeFrom = Math.max(0, Math.min(rec.from, docLen));
-          const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
+          const changes = rec.segments.map((seg) => {
+            const safeFrom = Math.max(0, Math.min(seg.from, docLen));
+            const safeTo = Math.max(safeFrom, Math.min(seg.to, docLen));
+            return { from: safeFrom, to: safeTo, insert: seg.rawText };
+          });
+          const lastChange = changes[changes.length - 1];
+          const deltaBeforeLast = changes
+            .slice(0, -1)
+            .reduce((sum, c) => sum + c.insert.length - (c.to - c.from), 0);
+          const anchor = lastChange
+            ? Math.max(0, lastChange.from + deltaBeforeLast + lastChange.insert.length)
+            : this.view.state.selection.main.head;
           this.view.dispatch({
-            changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
-            selection: { anchor: safeFrom + rec.rawText.length },
+            changes,
+            selection: { anchor },
             annotations: [
               driftFormatUndoAnnotation.of(true),
               isolateHistory.of('full'),
@@ -553,10 +702,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
               ],
             });
             this.lastFormatUndo = {
-              from: 0,
-              to: res.markdown.length,
-              rawText: current,
-              formattedText: res.markdown,
+              segments: [{ from: 0, to: res.markdown.length, rawText: current }],
               isLatestEdit: true,
             };
             store.showUndoBanner(1);
@@ -601,6 +747,10 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     const rawKeymap = Prec.high(
       keymap.of([
         {
+          key: 'Shift-Enter',
+          run: insertNewlineKeepIndent,
+        },
+        {
           key: 'Mod-Shift-a',
           run: () => {
             rawPluginInstance?.performAiPolish();
@@ -637,8 +787,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     private unsubStore: () => void;
     private docVersion = 0;
     private lastFormatUndo: FormatUndoRecord | null = null;
-    // Preserve the edited extent for selection updates, without sending outer blank lines to the formatter.
-    private pending: (DocumentBlock & { editFrom: number; editTo: number }) | null = null;
+    // Track all dirty ranges across edits & cursor moves so earlier edited blocks never drop before settle.
+    private pendingRanges: PendingDirtyRange[] = [];
     private lastPushedSnapKey: string | null = null;
     private destroyed = false;
 
@@ -737,7 +887,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
 
-      if (isExternal || isAutoFormat || isFormatUndo || isScopedSync) this.pending = null;
+      if (isExternal || isAutoFormat || isFormatUndo || isScopedSync) {
+        this.pendingRanges = [];
+      }
       if (isExternal) {
         const snap = this.machine.onFormatUndo(null);
         this.pushIdleSnapshot(snap, true);
@@ -753,51 +905,45 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const now = performance.now();
       const head = update.state.selection.main.head;
       const docText = update.state.doc.toString();
-      const activeBlock = update.docChanged ? null : findBlockAtPos(docText, head);
+      const activeBlock = findBlockAtPos(docText, head);
 
       if (update.docChanged) {
-        // Keep a contiguous typing/paste run dirty across paragraph breaks.
-        let from = head;
-        let to = head;
-        update.changes.iterChangedRanges((_a, _b, start, end) => {
-          if (start <= head && head <= end) {
-            from = start;
-            to = end;
-          }
-        });
-        if (this.pending) {
-          const start = update.changes.mapPos(this.pending.from, -1);
-          const end = update.changes.mapPos(this.pending.to, 1);
-          if (!docText.slice(end, from).trim() && !docText.slice(to, start).trim()) {
-            from = Math.min(from, start);
-            to = Math.max(to, end);
-          }
+        const mapped: PendingDirtyRange[] = [];
+        for (const range of this.pendingRanges) {
+          const from = update.changes.mapPos(range.from, -1);
+          const to = update.changes.mapPos(range.to, 1);
+          if (from <= to) mapped.push({ from, to });
         }
-        const touched = findBlocks(docText).filter(b => b.to >= from && b.from <= to);
-        const first = touched[0];
-        const last = touched[touched.length - 1];
-        this.pending = first && last ? {
-          ...first,
-          to: last.to,
-          text: docText.slice(first.from, last.to),
-          editFrom: Math.min(first.from, from),
-          editTo: Math.max(last.to, to),
-        } : null;
-        const snap = this.machine.onEdit(this.pending?.id ?? null, now);
+        update.changes.iterChangedRanges((_a, _b, start, end) => {
+          mapped.push({ from: start, to: end });
+        });
+
+        const dirtySpans = resolveDirtyBlockSpans(docText, mapped);
+        this.pendingRanges = mergeDirtyRanges(
+          dirtySpans.map((span) => ({ from: span.from, to: span.to })),
+        );
+        const dirtyKey = dirtySpans.length > 0 ? dirtySpans.map((s) => s.id).join(',') : null;
+        const snap = this.machine.onEdit(dirtyKey, now);
         this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
-        if (this.pending) {
+        if (dirtyKey) {
           this.ensureTicking();
         }
       } else if (update.selectionSet) {
-        if (this.pending && (head < this.pending.editFrom || head > this.pending.editTo)) {
-          this.pending = null;
-        }
-        const snap = this.machine.onSelectionChange(this.pending?.id ?? activeBlock?.id ?? null, now);
+        const dirtySpans = resolveDirtyBlockSpans(docText, this.pendingRanges);
+        this.pendingRanges = mergeDirtyRanges(
+          dirtySpans.map((span) => ({ from: span.from, to: span.to })),
+        );
+        const dirtyKey = dirtySpans.length > 0 ? dirtySpans.map((s) => s.id).join(',') : null;
+        const snap = this.machine.onSelectionChange(dirtyKey ?? activeBlock?.id ?? null, now);
         this.pushIdleSnapshot(snap);
         this.syncOverlay(snap);
+        if (dirtyKey) {
+          this.ensureTicking();
+        }
       } else if (update.geometryChanged && this.overlayEl.style.display !== 'none') {
-        this.positionOverlay(activeBlock);
+        const dirtySpans = resolveDirtyBlockSpans(docText, this.pendingRanges);
+        this.positionOverlay(activeBlock ?? dirtySpans[dirtySpans.length - 1] ?? null);
       }
     }
 
@@ -810,11 +956,21 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         ok = undo(this.view);
       } else {
         const docLen = this.view.state.doc.length;
-        const safeFrom = Math.max(0, Math.min(rec.from, docLen));
-        const safeTo = Math.max(safeFrom, Math.min(rec.to, docLen));
+        const changes = rec.segments.map((seg) => {
+          const safeFrom = Math.max(0, Math.min(seg.from, docLen));
+          const safeTo = Math.max(safeFrom, Math.min(seg.to, docLen));
+          return { from: safeFrom, to: safeTo, insert: seg.rawText };
+        });
+        const lastChange = changes[changes.length - 1];
+        const deltaBeforeLast = changes
+          .slice(0, -1)
+          .reduce((sum, c) => sum + c.insert.length - (c.to - c.from), 0);
+        const anchor = lastChange
+          ? Math.max(0, lastChange.from + deltaBeforeLast + lastChange.insert.length)
+          : this.view.state.selection.main.head;
         this.view.dispatch({
-          changes: { from: safeFrom, to: safeTo, insert: rec.rawText },
-          selection: { anchor: safeFrom + rec.rawText.length },
+          changes,
+          selection: { anchor },
           annotations: [
             driftFormatUndoAnnotation.of(true),
             isolateHistory.of('full'),
@@ -827,7 +983,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       if (ok) {
         this.lastFormatUndo = null;
-        this.pending = null;
+        this.pendingRanges = [];
         const docText = this.view.state.doc.toString();
         const block = findBlockAtPos(docText, this.view.state.selection.main.head);
         const snap = this.machine.onFormatUndo(block?.id ?? null);
@@ -865,23 +1021,40 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
     public performForceConvert(): void {
       const docText = this.view.state.doc.toString();
-      const activeBlock = findBlockAtPos(docText, this.view.state.selection.main.head);
-      if (!activeBlock) return;
-      const snap = this.machine.forceConvert(activeBlock.id);
+      const head = this.view.state.selection.main.head;
+      const dirtySpans = resolveDirtyBlockSpans(docText, this.pendingRanges);
+      const activeBlock = findBlockAtPos(docText, head);
+      const targets =
+        dirtySpans.length > 0
+          ? dirtySpans
+          : activeBlock
+            ? [activeBlock]
+            : head > 0
+              ? (() => {
+                  const prev = findBlockAtPos(docText, head - 1);
+                  return prev ? [prev] : [];
+                })()
+              : [];
+      if (targets.length === 0) return;
+      const snap = this.machine.forceConvert(targets.map((b) => b.id).join(','));
       this.pushIdleSnapshot(snap, true);
       if (snap.shouldConvert) {
-        void this.runConversion(activeBlock);
+        void this.runConversions(targets);
       }
     }
 
     public performAiPolish(): void {
       const docText = this.view.state.doc.toString();
-      const activeBlock = this.pending ?? findBlockAtPos(docText, this.view.state.selection.main.head);
-      if (activeBlock) {
-        const snap = this.machine.forceConvert(activeBlock.id);
+      const head = this.view.state.selection.main.head;
+      const dirtySpans = resolveDirtyBlockSpans(docText, this.pendingRanges);
+      const activeBlock = findBlockAtPos(docText, head);
+      const targets =
+        dirtySpans.length > 0 ? dirtySpans : activeBlock ? [activeBlock] : [];
+      if (targets.length > 0) {
+        const snap = this.machine.forceConvert(targets.map((b) => b.id).join(','));
         this.pushIdleSnapshot(snap, true);
         if (snap.shouldConvert) {
-          void this.runConversion(activeBlock, {
+          void this.runConversions(targets, {
             engineModeOverride: 'local_ollama',
             showAiNote: true,
           });
@@ -943,10 +1116,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           });
 
           this.lastFormatUndo = {
-            from: 0,
-            to: res.markdown.length,
-            rawText: rawDoc,
-            formattedText: res.markdown,
+            segments: [{ from: 0, to: res.markdown.length, rawText: rawDoc }],
             isLatestEdit: true,
           };
           const settledSnap = this.machine.onConversionComplete();
@@ -991,9 +1161,12 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         this.syncOverlay(snap);
 
         if (snap.shouldConvert) {
-          const block = this.pending;
-          if (block) {
-            void this.runConversion(block, { engineModeOverride: 'local_instant' });
+          const spans = resolveDirtyBlockSpans(
+            this.view.state.doc.toString(),
+            this.pendingRanges,
+          );
+          if (spans.length > 0) {
+            void this.runConversions(spans, { engineModeOverride: 'local_instant' });
           } else {
             this.machine.onConversionCancelled();
           }
@@ -1009,8 +1182,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       this.rafId = window.requestAnimationFrame(loop);
     }
 
-    private async runConversion(
-      targetBlock: DocumentBlock,
+    private async runConversions(
+      targetSpans: DocumentBlock[],
       opts?: {
         engineModeOverride?: 'local_instant' | 'local_ollama';
         showAiNote?: boolean;
@@ -1024,46 +1197,107 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         : baseConfig;
 
       try {
-        const result = await invokeConvertBlock({
-          blockId: targetBlock.id,
-          rawText: targetBlock.text,
-          languageHint: store.languageHint,
-          config,
-        });
-        if (this.destroyed || this.docVersion !== capturedVersion) return;
-        const res = await reviewHeading(
-          targetBlock.text, result, this.view.state.doc.toString(), targetBlock.from,
-        );
+        const results = [];
+        for (const targetBlock of targetSpans) {
+          const result = await invokeConvertBlock({
+            blockId: targetBlock.id,
+            rawText: targetBlock.text,
+            languageHint: store.languageHint,
+            config,
+          });
+          if (this.destroyed || this.docVersion !== capturedVersion) return;
+          const reviewed = await reviewHeading(
+            targetBlock.text,
+            result,
+            this.view.state.doc.toString(),
+            targetBlock.from,
+          );
+          if (this.destroyed || this.docVersion !== capturedVersion) return;
+          results.push(reviewed);
+        }
 
-        if (this.destroyed || this.docVersion !== capturedVersion) return;
-        this.pending = null;
+        this.pendingRanges = [];
 
-        if (res.detectedLanguage) {
-          useEditorStore.getState().setDetectedLanguage(res.detectedLanguage);
+        let lastDetectedLanguage: string | null = null;
+        let lastFallbackNote: string | undefined;
+        for (const res of results) {
+          if (res.detectedLanguage) lastDetectedLanguage = res.detectedLanguage;
+          if (res.fallbackNote) lastFallbackNote = res.fallbackNote;
+        }
+        if (lastDetectedLanguage) {
+          useEditorStore.getState().setDetectedLanguage(lastDetectedLanguage);
         }
 
         const currentDoc = this.view.state.doc.toString();
-        const currentSlice = currentDoc.slice(targetBlock.from, targetBlock.to);
-        if (currentSlice !== targetBlock.text) {
-          this.machine.onConversionCancelled();
-          return;
+        const changeSpecs: Array<{ from: number; to: number; insert: string }> = [];
+        const undoSegments: FormatUndoSegment[] = [];
+        const historyTargets: Array<{ block: DocumentBlock; markdown: string }> = [];
+        let offsetDelta = 0;
+
+        for (let i = 0; i < targetSpans.length; i++) {
+          const span = targetSpans[i];
+          const res = results[i];
+          if (currentDoc.slice(span.from, span.to) !== span.text) {
+            this.machine.onConversionCancelled();
+            return;
+          }
+          if (res.changed && res.markdown !== span.text) {
+            changeSpecs.push({ from: span.from, to: span.to, insert: res.markdown });
+            const nextFrom = span.from + offsetDelta;
+            undoSegments.push({
+              from: nextFrom,
+              to: nextFrom + res.markdown.length,
+              rawText: span.text,
+            });
+            offsetDelta += res.markdown.length - span.text.length;
+            historyTargets.push({ block: span, markdown: res.markdown });
+          }
         }
 
-        const changed = res.changed && res.markdown !== targetBlock.text;
+        const changed = changeSpecs.length > 0;
         if (changed) {
-          const nextDoc = currentDoc.slice(0, targetBlock.from) + res.markdown + currentDoc.slice(targetBlock.to);
+          const changeSet = this.view.state.changes(changeSpecs);
+          const nextDoc = changeSet.apply(this.view.state.doc).toString();
           const head = this.view.state.selection.main.head;
-          const anchor = res.suggestHeading
-            ? head + (head >= targetBlock.from ? 3 : 0)
-            : head >= targetBlock.to
-            ? head + res.markdown.length - targetBlock.text.length
-            : Math.min(head, targetBlock.from + res.markdown.length);
+
+          let anchor = head;
+          let cumulativeDelta = 0;
+          for (let i = 0; i < targetSpans.length; i++) {
+            const span = targetSpans[i];
+            const res = results[i];
+            if (!res.changed || res.markdown === span.text) continue;
+            const delta = res.markdown.length - span.text.length;
+            if (head >= span.to) {
+              cumulativeDelta += delta;
+            } else if (head >= span.from) {
+              anchor = res.suggestHeading
+                ? head + cumulativeDelta + 3
+                : Math.min(
+                    head + cumulativeDelta,
+                    span.from + cumulativeDelta + res.markdown.length,
+                  );
+              cumulativeDelta = 0;
+              break;
+            } else {
+              break;
+            }
+          }
+          anchor = Math.max(0, Math.min(nextDoc.length, anchor + cumulativeDelta));
+
+          const anchorInConverted = undoSegments.some(
+            (seg) =>
+              (anchor >= seg.from && anchor <= seg.to) ||
+              (anchor === seg.to + 1 && nextDoc[anchor - 1] === '\n'),
+          );
+          const settledTarget = anchorInConverted
+            ? (findBlockAtPos(nextDoc, anchor) ??
+                (anchor > 0 && nextDoc[anchor - 1] === '\n'
+                  ? findBlockAtPos(nextDoc, anchor - 1)
+                  : null))
+            : null;
+
           this.view.dispatch({
-            changes: {
-              from: targetBlock.from,
-              to: targetBlock.to,
-              insert: res.markdown,
-            },
+            changes: changeSpecs,
             selection: { anchor },
             annotations: [
               driftAutoFormatAnnotation.of(true),
@@ -1072,33 +1306,32 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             ],
             effects: [
               setSettledBlockEffect.of({
-                blockIndex: findBlockAtPos(nextDoc, anchor)?.index ?? null,
+                blockIndex: settledTarget?.index ?? null,
                 justSettled: true,
               }),
             ],
           });
 
           this.lastFormatUndo = {
-            from: targetBlock.from,
-            to: targetBlock.from + res.markdown.length,
-            rawText: targetBlock.text,
-            formattedText: res.markdown,
+            segments: undoSegments,
             isLatestEdit: true,
           };
           const settledSnap = this.machine.onConversionComplete();
           this.pushIdleSnapshot(settledSnap, true);
-          useEditorStore.getState().showUndoBanner(1);
+          useEditorStore.getState().showUndoBanner(changeSpecs.length);
 
           const ws = useWorkspaceStore.getState();
           const activeFile = ws.getActiveFile();
           if (ws.rootPath && activeFile) {
-            void invokeRecordHistorySnapshot(ws.rootPath, {
-              blockId: targetBlock.id,
-              filePath: activeFile.path,
-              beforeRaw: targetBlock.text,
-              afterMarkdown: res.markdown,
-              timestampMs: Date.now(),
-            });
+            for (const item of historyTargets) {
+              void invokeRecordHistorySnapshot(ws.rootPath, {
+                blockId: item.block.id,
+                filePath: activeFile.path,
+                beforeRaw: item.block.text,
+                afterMarkdown: item.markdown,
+                timestampMs: Date.now(),
+              });
+            }
           }
 
           if (this.washTimer !== null) window.clearTimeout(this.washTimer);
@@ -1109,10 +1342,16 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           }, 340);
         } else {
           // Even if already valid Markdown (idempotent), settle the block cleanly without adding an empty undo step.
+          const head = this.view.state.selection.main.head;
+          const settledTarget =
+            findBlockAtPos(currentDoc, head) ??
+            (head > 0 && currentDoc[head - 1] === '\n'
+              ? findBlockAtPos(currentDoc, head - 1)
+              : null);
           this.view.dispatch({
             effects: [
               setSettledBlockEffect.of({
-                blockIndex: findBlockAtPos(currentDoc, this.view.state.selection.main.head)?.index ?? null,
+                blockIndex: settledTarget?.index ?? null,
                 justSettled: false,
               }),
             ],
@@ -1121,8 +1360,8 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
           this.pushIdleSnapshot(settledSnap, true);
         }
 
-        if (res.fallbackNote) {
-          useEditorStore.getState().showStatusNote(res.fallbackNote);
+        if (lastFallbackNote) {
+          useEditorStore.getState().showStatusNote(lastFallbackNote);
         } else if (opts?.showAiNote || config.engineMode === 'local_ollama') {
           useEditorStore.getState().showStatusNote(changed ? 'Formatting applied' : 'Note unchanged');
         }
@@ -1146,7 +1385,11 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       }
 
       const docText = this.view.state.doc.toString();
-      const block = findBlockAtPos(docText, this.view.state.selection.main.head);
+      const dirtySpans = resolveDirtyBlockSpans(docText, this.pendingRanges);
+      const block =
+        findBlockAtPos(docText, this.view.state.selection.main.head) ??
+        dirtySpans[dirtySpans.length - 1] ??
+        null;
       if (!block) {
         this.hideOverlay();
         return;
@@ -1210,8 +1453,112 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
   const flowIdlePlugin = ViewPlugin.fromClass(FlowIdlePlugin);
 
+  const unfoldOnBoundaryMove = (move: (view: EditorView) => boolean) => (view: EditorView): boolean => {
+    const flowState = view.state.field(flowField, false);
+    const beforeHead = view.state.selection.main.head;
+    const moved = move(view);
+    if (
+      flowState &&
+      flowState.settledBlockIndex !== null &&
+      view.state.selection.main.head === beforeHead
+    ) {
+      view.dispatch({
+        effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+        scrollIntoView: true,
+      });
+      return true;
+    }
+    return moved;
+  };
+
+  const flowMouseHandler = EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false;
+      if (
+        event.key.length === 1 ||
+        event.key === 'Enter' ||
+        event.key === 'Backspace' ||
+        event.key === 'Delete'
+      ) {
+        const flowState = view.state.field(flowField, false);
+        if (flowState && flowState.settledBlockIndex !== null) {
+          view.dispatch({
+            effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+            scrollIntoView: true,
+          });
+        }
+      }
+      return false;
+    },
+    beforeinput(event, view) {
+      const flowState = view.state.field(flowField, false);
+      if (!flowState || flowState.settledBlockIndex === null) return false;
+      if (event.inputType === 'insertText' && event.data) {
+        event.preventDefault();
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: event.data },
+          selection: { anchor: from + event.data.length },
+          effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+          scrollIntoView: true,
+          userEvent: 'input.type',
+        });
+        return true;
+      }
+      view.dispatch({
+        effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+        scrollIntoView: true,
+      });
+      return false;
+    },
+    mousedown(event, view) {
+      if (event.button !== 0) return false;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-settled-block="true"], .cm-line')) return false;
+      const flowState = view.state.field(flowField, false);
+      if (flowState && flowState.settledBlockIndex !== null) {
+        const end = view.state.doc.length;
+        view.dispatch({
+          selection: { anchor: end },
+          effects: [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })],
+          scrollIntoView: true,
+        });
+        view.focus();
+      }
+      return false;
+    },
+  });
+
   const driftKeymap = Prec.high(
     keymap.of([
+      {
+        key: 'Shift-Enter',
+        run: insertNewlineKeepIndent,
+      },
+      {
+        key: 'ArrowRight',
+        run: unfoldOnBoundaryMove(cursorCharRight),
+      },
+      {
+        key: 'ArrowLeft',
+        run: unfoldOnBoundaryMove(cursorCharLeft),
+      },
+      {
+        key: 'ArrowDown',
+        run: unfoldOnBoundaryMove(cursorLineDown),
+      },
+      {
+        key: 'ArrowUp',
+        run: unfoldOnBoundaryMove(cursorLineUp),
+      },
+      {
+        key: 'End',
+        run: unfoldOnBoundaryMove(cursorLineBoundaryForward),
+      },
+      {
+        key: 'Home',
+        run: unfoldOnBoundaryMove(cursorLineBoundaryBackward),
+      },
       {
         key: 'Mod-Shift-Enter',
         run: () => {
@@ -1248,6 +1595,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
   extensions.push(
     flowField,
     flowIdlePlugin,
+    flowMouseHandler,
     driftKeymap,
     keymap.of([...defaultKeymap, ...historyKeymap]),
   );

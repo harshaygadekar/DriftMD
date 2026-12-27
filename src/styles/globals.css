@@ -519,6 +519,10 @@
     margin: 4px 0;
   }
 
+  .drift-prose li > p:last-child {
+    margin-bottom: 0;
+  }
+
   .drift-prose li.drift-task-item,
   .drift-prose li:has(> input[type="checkbox"]) {
     list-style: none;

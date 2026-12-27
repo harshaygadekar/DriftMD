@@ -530,6 +530,9 @@ export async function installTauriMock(
         const trimmed = line.trim();
 
         if (/^```/.test(trimmed)) {
+          if (!inFence && out.length > 0 && out[out.length - 1] !== '') {
+            out.push('');
+          }
           inFence = !inFence;
           out.push(line);
           i += 1;
