@@ -3,12 +3,14 @@ use driftmd_lib::commands::{
     rename_or_delete_note_on_disk_with_trash, scan_workspace_folder, ConversionConfig,
 };
 use driftmd_lib::file_safety::{
-    atomic_write_bytes, compute_revision, detect_line_ending, read_file_with_revision,
+    atomic_write_bytes, compute_revision, detect_line_ending, read_file_with_revision, same_file,
     save_note_copy_on_disk, trash_file_with_backend, write_file_checked_with_hook, ConflictReason,
     IpcError, IpcErrorCode, LineEnding, PathLockRegistry, TrashBackend, WorkspaceLockOutcome,
     WorkspaceLockState, WriteFaultStage, WriteFileResult,
 };
-use driftmd_lib::watcher::{process_source_update, NoteFileChangedEvent, WatcherState};
+use driftmd_lib::watcher::{
+    inspect_note_on_disk, process_source_update, NoteFileChangedEvent, WatcherState,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -939,4 +941,248 @@ fn ipc_serde_json_matches_typescript_contract() {
             "durationMs": 0.5
         })
     );
+}
+
+// ===========================================================================
+// PR #12 Review Regression Tests
+// ===========================================================================
+
+#[test]
+fn pr12_same_file_identity_and_rename_rejects_distinct_existing_target() {
+    let dir = make_temp_dir("pr12-same-file");
+    let file_a = dir.join("alpha.md");
+    let file_b = dir.join("beta.md");
+    let missing = dir.join("missing.md");
+    fs::write(&file_a, "alpha content\n").expect("write alpha");
+    fs::write(&file_b, "beta content\n").expect("write beta");
+
+    assert!(same_file(&file_a, &file_a), "path must match itself");
+    assert!(!same_file(&file_a, &file_b), "distinct files must not match");
+    assert!(!same_file(&file_a, &missing), "missing file must not match");
+
+    #[cfg(windows)]
+    {
+        let upper_a = dir.join("ALPHA.MD");
+        assert!(
+            same_file(&file_a, &upper_a),
+            "case variant of same file on Windows NTFS must report same_file == true"
+        );
+    }
+
+    // Renaming onto an existing distinct file must return AlreadyExists and preserve both files.
+    let err = rename_or_delete_note_on_disk(&file_a, "rename", Some("beta"))
+        .expect_err("must reject rename onto distinct existing target");
+    assert_eq!(err.code, IpcErrorCode::AlreadyExists);
+    assert_eq!(fs::read_to_string(&file_a).unwrap(), "alpha content\n");
+    assert_eq!(fs::read_to_string(&file_b).unwrap(), "beta content\n");
+
+    // On case-sensitive volumes (e.g. Linux or case-sensitive APFS), distinct `todo.md` and
+    // `Todo.md` must NOT allow a case-only rename to overwrite the other file.
+    #[cfg(unix)]
+    {
+        let lower = dir.join("todo.md");
+        let upper = dir.join("Todo.md");
+        fs::write(&lower, "lower content\n").expect("write lower");
+        if !upper.exists() {
+            fs::write(&upper, "upper content\n").expect("write upper");
+            assert!(
+                !same_file(&lower, &upper),
+                "distinct case-variant files on case-sensitive volume must not match"
+            );
+            let err = rename_or_delete_note_on_disk(&lower, "rename", Some("Todo"))
+                .expect_err("case-only rename onto distinct existing file must fail");
+            assert_eq!(err.code, IpcErrorCode::AlreadyExists);
+            assert_eq!(fs::read_to_string(&lower).unwrap(), "lower content\n");
+            assert_eq!(fs::read_to_string(&upper).unwrap(), "upper content\n");
+        }
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pr12_workspace_lock_rejects_symlinks_without_modifying_target() {
+    let workspace = make_temp_dir("pr12-lock-symlink-ws");
+    let outside = make_temp_dir("pr12-lock-symlink-out");
+    let sentinel = "DO NOT TRUNCATE OR OVERWRITE\n";
+
+    // 1. Symlinked / junctioned `.driftmd` directory must be rejected without touching target lock.
+    let outside_lock = outside.join("workspace.lock");
+    fs::write(&outside_lock, sentinel).expect("write outside sentinel");
+    let drift_dir = workspace.join(".driftmd");
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &drift_dir).expect("create .driftmd symlink");
+
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &drift_dir.to_string_lossy(),
+                &outside.to_string_lossy(),
+            ])
+            .status()
+            .expect("invoke mklink /J");
+        assert!(status.success(), "mklink /J should succeed");
+    }
+
+    let lock_state = WorkspaceLockState::default();
+    let dir_err = lock_state
+        .acquire(&workspace)
+        .expect_err("symlinked/junctioned .driftmd directory must be rejected");
+    assert_eq!(dir_err.code, IpcErrorCode::InvalidInput);
+    assert_eq!(
+        fs::read_to_string(&outside_lock).unwrap(),
+        sentinel,
+        "external file must remain completely untouched when .driftmd is a symlink/junction"
+    );
+
+    // Clean up `.driftmd` link without removing `outside`.
+    #[cfg(unix)]
+    fs::remove_file(&drift_dir).expect("remove .driftmd symlink");
+    #[cfg(windows)]
+    fs::remove_dir(&drift_dir).expect("remove .driftmd junction");
+
+    // 2. Symlinked `.driftmd/workspace.lock` file must be rejected without touching target file.
+    fs::create_dir_all(&drift_dir).expect("create real .driftmd dir");
+    let outside_secret = outside.join("secret.txt");
+    fs::write(&outside_secret, sentinel).expect("write secret target");
+    let lock_path = drift_dir.join("workspace.lock");
+
+    #[cfg(unix)]
+    let file_symlink_created = {
+        std::os::unix::fs::symlink(&outside_secret, &lock_path).expect("create lock file symlink");
+        true
+    };
+
+    #[cfg(windows)]
+    let file_symlink_created = std::os::windows::fs::symlink_file(&outside_secret, &lock_path).is_ok();
+
+    if file_symlink_created {
+        let file_err = lock_state
+            .acquire(&workspace)
+            .expect_err("symlinked workspace.lock must be rejected");
+        assert_eq!(file_err.code, IpcErrorCode::InvalidInput);
+        assert_eq!(
+            fs::read_to_string(&outside_secret).unwrap(),
+            sentinel,
+            "symlink target must remain completely untouched"
+        );
+    }
+
+    lock_state.release();
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn pr12_watcher_registers_directory_watch_before_initial_snapshot() {
+    let dir = make_temp_dir("pr12-watch-order");
+    let note = dir.join("ordered.md");
+    fs::write(&note, "initial_v1\n").expect("write v1");
+
+    let watcher = WatcherState::default();
+    let (tx, rx) = mpsc::channel::<NoteFileChangedEvent>();
+    let calls = Arc::new(AtomicU64::new(0));
+    let calls_for_inspector = Arc::clone(&calls);
+
+    watcher
+        .watch_note_with_inspector(
+            note.clone(),
+            move |path| {
+                let n = calls_for_inspector.fetch_add(1, Ordering::SeqCst);
+                let snap = inspect_note_on_disk(path);
+                if n == 0 {
+                    // Mutate disk right after reading the initial snapshot: because the directory
+                    // watch was registered BEFORE this initial snapshot, this write must NOT be missed.
+                    let _ = fs::write(path, "changed_during_init_v2\n");
+                }
+                snap
+            },
+            move |ev| {
+                let _ = tx.send(ev);
+            },
+        )
+        .expect("start note watcher");
+
+    let ev = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("change occurring during initial snapshot must be detected");
+    assert!(ev.exists);
+    assert_eq!(ev.content.as_deref(), Some("changed_during_init_v2\n"));
+
+    watcher.stop_note();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pr12_watcher_discards_stale_read_when_self_write_occurs_during_inspection() {
+    let dir = make_temp_dir("pr12-watch-race");
+    let note = dir.join("raced.md");
+    fs::write(&note, "v0\n").expect("write v0");
+
+    let watcher = WatcherState::default();
+    let (ev_tx, ev_rx) = mpsc::channel::<NoteFileChangedEvent>();
+    let (read_started_tx, read_started_rx) = mpsc::channel::<()>();
+    let (allow_return_tx, allow_return_rx) = mpsc::channel::<()>();
+    let allow_return_rx = Arc::new(std::sync::Mutex::new(allow_return_rx));
+    let calls = Arc::new(AtomicU64::new(0));
+    let calls_for_inspector = Arc::clone(&calls);
+
+    watcher
+        .watch_note_with_inspector(
+            note.clone(),
+            move |path| {
+                let n = calls_for_inspector.fetch_add(1, Ordering::SeqCst);
+                let snap = inspect_note_on_disk(path);
+                if n == 1 {
+                    // Pause debounce read AFTER reading stale revision A, letting a concurrent
+                    // self-write write revision B and call `record_self_write` before we return A.
+                    let _ = read_started_tx.send(());
+                    let _ = allow_return_rx
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(3));
+                }
+                snap
+            },
+            move |ev| {
+                let _ = ev_tx.send(ev);
+            },
+        )
+        .expect("start note watcher");
+
+    // Trigger debounce read (call #1) with revision A on disk.
+    fs::write(&note, "stale_A\n").expect("write stale A");
+    read_started_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("debounce read should start");
+
+    // While debounce thread is holding stale A, DriftMD commits self-write B and records it.
+    let self_b = "self_write_B\n";
+    fs::write(&note, self_b).expect("write self B");
+    let rev_b = compute_revision(self_b.as_bytes());
+    watcher.record_self_write(&note, &rev_b);
+
+    // Release the debounce thread so it returns stale A.
+    let _ = allow_return_tx.send(());
+
+    // Generation guard must discard stale A (and re-check sees B == observed), emitting nothing!
+    assert!(
+        ev_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "stale pre-self-write read must be discarded rather than emitted as an external change"
+    );
+
+    // Subsequent genuine external edit C must still be emitted normally.
+    fs::write(&note, "external_C\n").expect("write external C");
+    let ev = ev_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("genuine external edit after race must still be emitted");
+    assert_eq!(ev.content.as_deref(), Some("external_C\n"));
+
+    watcher.stop_note();
+    let _ = fs::remove_dir_all(&dir);
 }

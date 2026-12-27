@@ -288,16 +288,70 @@ impl Drop for TempFileGuard {
     }
 }
 
+/// Checks whether two paths refer to the exact same underlying filesystem object
+/// (without following symlinks) using platform file identity: `(dev, ino)` on Unix
+/// and `(volume_serial, file_index_high, file_index_low)` via `GetFileInformationByHandle` on Windows.
+#[cfg(unix)]
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    ma.dev() == mb.dev() && ma.ino() == mb.ino()
+}
+
+#[cfg(windows)]
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    fn file_identity(path: &Path) -> Option<(u32, u32, u32)> {
+        let file = OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        if ok == 0 {
+            return None;
+        }
+        Some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+
+    match (file_identity(a), file_identity(b)) {
+        (Some(id_a), Some(id_b)) => id_a == id_b,
+        _ => false,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn same_file(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
 fn create_same_dir_temp_file(parent: &Path) -> Result<(PathBuf, File), IpcError> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
         let candidate = parent.join(format!(".driftmd-tmp-{pid}-{seq}.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(IpcError::from_io(e, "create temporary file", &candidate)),
@@ -461,9 +515,23 @@ fn commit_temp_file_platform(
             Err(_) => {
                 // Filesystem without hard links (e.g. FAT/exFAT): fall back to create_new copy.
                 let bytes = fs::read(tmp_path)?;
-                let mut f = OpenOptions::new().write(true).create_new(true).open(target)?;
-                f.write_all(&bytes)?;
-                f.sync_all()?;
+                let mut open_opts = OpenOptions::new();
+                open_opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    open_opts.mode(0o600);
+                }
+                let file = open_opts.open(target)?;
+                let mut dest_guard = TempFileGuard::new(target.to_path_buf());
+                let write_res = (|| -> io::Result<()> {
+                    let mut f = file;
+                    f.write_all(&bytes)?;
+                    f.sync_all()?;
+                    Ok(())
+                })();
+                write_res?;
+                dest_guard.disarm();
                 let _ = fs::remove_file(tmp_path);
                 sync_parent_dir(parent);
                 return Ok(());
@@ -556,8 +624,11 @@ pub fn atomic_write_bytes_with_hook(
         .map_err(|e| IpcError::from_io(e, "sync temporary file", &tmp_path))?;
 
     // Preserve existing permissions on the temp file prior to replace (especially Unix mode bits).
+    // Propagate permission-restoration failures rather than silently committing wrong permissions.
     if let Some(ref meta) = existing_meta {
-        let _ = fs::set_permissions(&tmp_path, meta.permissions());
+        tmp_file
+            .set_permissions(meta.permissions())
+            .map_err(|e| IpcError::from_io(e, "restore file permissions", &tmp_path))?;
     }
 
     // Drop the open temp file handle before ReplaceFileW / MoveFileExW on Windows.
@@ -787,27 +858,127 @@ pub struct WorkspaceLockState {
     held: Mutex<Option<HeldWorkspaceLock>>,
 }
 
+fn is_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if fs::read_link(path).is_ok() {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+    false
+}
+
 fn try_acquire_folder_lock(canonical_root: &Path) -> Result<Option<HeldWorkspaceLock>, IpcError> {
     let drift_dir = canonical_root.join(".driftmd");
-    if let Err(e) = fs::create_dir_all(&drift_dir) {
-        if matches!(
-            e.kind(),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-        ) {
+    match fs::symlink_metadata(&drift_dir) {
+        Ok(meta) => {
+            if is_symlink_or_junction(&drift_dir, &meta) {
+                return Err(IpcError::invalid_input(
+                    "Refusing to use symlinked .driftmd directory",
+                    Some(&drift_dir),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(IpcError::invalid_input(
+                    "Expected .driftmd to be a directory",
+                    Some(&drift_dir),
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Err(create_err) = fs::create_dir(&drift_dir) {
+                if matches!(
+                    create_err.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) {
+                    return Ok(None);
+                }
+                if create_err.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(IpcError::from_io(
+                        create_err,
+                        "create .driftmd directory",
+                        &drift_dir,
+                    ));
+                }
+            }
+            let meta = fs::symlink_metadata(&drift_dir)
+                .map_err(|e| IpcError::from_io(e, "inspect .driftmd directory", &drift_dir))?;
+            if is_symlink_or_junction(&drift_dir, &meta) || !meta.is_dir() {
+                return Err(IpcError::invalid_input(
+                    "Refusing to use symlinked or non-directory .driftmd path",
+                    Some(&drift_dir),
+                ));
+            }
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
             return Ok(None);
         }
-        return Err(IpcError::from_io(e, "create .driftmd directory", &drift_dir));
+        Err(e) => return Err(IpcError::from_io(e, "inspect .driftmd directory", &drift_dir)),
     }
 
     let lock_path = drift_dir.join("workspace.lock");
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
+    match fs::symlink_metadata(&lock_path) {
+        Ok(meta) => {
+            if is_symlink_or_junction(&lock_path, &meta) {
+                return Err(IpcError::invalid_input(
+                    "Refusing to open symlinked workspace lock file",
+                    Some(&lock_path),
+                ));
+            }
+            if !meta.is_file() {
+                return Err(IpcError::invalid_input(
+                    "Workspace lock path is not a regular file",
+                    Some(&lock_path),
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(IpcError::from_io(e, "inspect workspace lock", &lock_path)),
+    }
+
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        open_opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+
+    let mut file = match open_opts.open(&lock_path) {
         Ok(f) => f,
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(IpcError::invalid_input(
+                "Refusing to open symlinked workspace lock file",
+                Some(&lock_path),
+            ));
+        }
         Err(e)
             if matches!(
                 e.kind(),
@@ -818,6 +989,33 @@ fn try_acquire_folder_lock(canonical_root: &Path) -> Result<Option<HeldWorkspace
         }
         Err(e) => return Err(IpcError::from_io(e, "open workspace lock", &lock_path)),
     };
+
+    // Verify post-open before locking/truncating/writing so a symlink swap cannot be clobbered.
+    let opened_meta = file
+        .metadata()
+        .map_err(|e| IpcError::from_io(e, "inspect opened workspace lock", &lock_path))?;
+    if opened_meta.file_type().is_symlink() || !opened_meta.is_file() {
+        return Err(IpcError::invalid_input(
+            "Refusing to use symlinked or non-regular workspace lock file",
+            Some(&lock_path),
+        ));
+    }
+    let dir_meta = fs::symlink_metadata(&drift_dir)
+        .map_err(|e| IpcError::from_io(e, "re-verify .driftmd directory", &drift_dir))?;
+    if is_symlink_or_junction(&drift_dir, &dir_meta) || !dir_meta.is_dir() {
+        return Err(IpcError::invalid_input(
+            "Refusing to use symlinked .driftmd directory",
+            Some(&drift_dir),
+        ));
+    }
+    let path_meta = fs::symlink_metadata(&lock_path)
+        .map_err(|e| IpcError::from_io(e, "re-verify workspace lock", &lock_path))?;
+    if is_symlink_or_junction(&lock_path, &path_meta) || !path_meta.is_file() {
+        return Err(IpcError::invalid_input(
+            "Refusing to open symlinked workspace lock file",
+            Some(&lock_path),
+        ));
+    }
 
     match file.try_lock() {
         Ok(()) => {
