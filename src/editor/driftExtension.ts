@@ -53,6 +53,7 @@ import { SettledBlockWidget } from './markdownWidgets';
 export const driftAutoFormatAnnotation = Annotation.define<boolean>();
 export const driftFormatUndoAnnotation = Annotation.define<boolean>();
 export const driftExternalSyncAnnotation = Annotation.define<boolean>();
+export const driftScopedSyncAnnotation = Annotation.define<boolean>();
 
 export const setThemeModeEffect = StateEffect.define<ThemeMode>();
 export const setSettledBlockEffect = StateEffect.define<{
@@ -446,6 +447,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
             void this.formatEntireDocument();
           },
           formatDocument: () => this.formatEntireDocument(),
+          applyScopedEdit: (nextText) => this.applyScopedEdit(nextText),
         });
 
         this.unsubStore = useEditorStore.subscribe((next, prev) => {
@@ -464,6 +466,22 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       performAiPolish(): void {
         void this.formatEntireDocument({ engineModeOverride: 'local_ollama', showAiNote: true });
+      }
+
+      applyScopedEdit(nextText: string): boolean {
+        const current = this.view.state.doc.toString();
+        if (current === nextText) return true;
+        const head = Math.min(this.view.state.selection.main.head, nextText.length);
+        this.view.dispatch({
+          changes: { from: 0, to: current.length, insert: nextText },
+          selection: { anchor: head },
+          annotations: [
+            driftScopedSyncAnnotation.of(true),
+            isolateHistory.of('full'),
+            Transaction.addToHistory.of(true),
+          ],
+        });
+        return true;
       }
 
       performFormatUndo(latestOnly = false): boolean {
@@ -682,6 +700,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         undoFormat: (latestOnly) => this.performFormatUndo(latestOnly),
         forceConvert: () => this.performForceConvert(),
         formatDocument: () => this.performFormatDocument(),
+        applyScopedEdit: (nextText) => this.applyScopedEdit(nextText),
       });
     }
 
@@ -708,6 +727,9 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
       const isFormatUndo = update.transactions.some((tr) =>
         tr.annotation(driftFormatUndoAnnotation),
       );
+      const isScopedSync = update.transactions.some((tr) =>
+        tr.annotation(driftScopedSyncAnnotation),
+      );
 
       if (update.docChanged) {
         this.docVersion += 1;
@@ -715,7 +737,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
       this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
 
-      if (isExternal || isAutoFormat || isFormatUndo) this.pending = null;
+      if (isExternal || isAutoFormat || isFormatUndo || isScopedSync) this.pending = null;
       if (isExternal) {
         const snap = this.machine.onFormatUndo(null);
         this.pushIdleSnapshot(snap, true);
@@ -723,7 +745,7 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         return;
       }
 
-      if (isAutoFormat || isFormatUndo) {
+      if (isAutoFormat || isFormatUndo || isScopedSync) {
         this.hideOverlay();
         return;
       }
@@ -819,6 +841,22 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
 
     public isLastEditAutoFormat(): boolean {
       return Boolean(this.lastFormatUndo?.isLatestEdit);
+    }
+
+    public applyScopedEdit(nextText: string): boolean {
+      const current = this.view.state.doc.toString();
+      if (current === nextText) return true;
+      const head = Math.min(this.view.state.selection.main.head, nextText.length);
+      this.view.dispatch({
+        changes: { from: 0, to: current.length, insert: nextText },
+        selection: { anchor: head },
+        annotations: [
+          driftScopedSyncAnnotation.of(true),
+          isolateHistory.of('full'),
+          Transaction.addToHistory.of(true),
+        ],
+      });
+      return true;
     }
 
     public performForceConvert(): void {

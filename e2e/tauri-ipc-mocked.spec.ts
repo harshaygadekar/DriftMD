@@ -133,6 +133,9 @@ test.describe('Tauri IPC Mocked Flows', () => {
     await expect(splitView.leftPane(page)).toBeVisible();
     await expect(splitView.rightPane(page)).toBeVisible();
 
+    // Explicit opt-in sync section required before source watcher modifies note Markdown.
+    await page.getByRole('button', { name: 'Insert synced section' }).click();
+
     const updatedSource = `${DEFAULT_MOCK_PATTERNS_JS}\n// Live Watch Sync Heading 901`;
     const updatedMarkdown = '# Live Watch Sync Heading 901\n\nUpdated via companion watcher.';
 

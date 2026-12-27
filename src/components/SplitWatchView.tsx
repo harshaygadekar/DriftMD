@@ -1,6 +1,7 @@
 import { reviewHeading } from '../utils/headingPreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Unlink, FileCode2, BookOpen } from 'lucide-react';
+import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { renderMarkdownToDom } from '../editor/markdownWidgets';
 import {
@@ -15,6 +16,8 @@ import {
 } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import type { ThemeMode } from '../theme/driftTheme';
+import { formatLineEndingLabel } from '../utils/lineEndings';
+import { applySyncRegionUpdate, parseSyncRegion } from '../utils/syncRegion';
 import { invokeConvertDocument } from '../utils/tauriIpc';
 
 function inferSourceLang(filename: string | null): string | undefined {
@@ -139,7 +142,9 @@ export const SplitWatchView: React.FC = () => {
   const watchedSourceName = useWorkspaceStore((s) => s.watchedSourceName);
   const watchedSourcePath = useWorkspaceStore((s) => s.watchedSourcePath);
   const watchedSourceContent = useWorkspaceStore((s) => s.watchedSourceContent);
+  const watchedSourceLineEnding = useWorkspaceStore((s) => s.watchedSourceLineEnding);
   const linkSourceFile = useWorkspaceStore((s) => s.linkSourceFile);
+  const insertLinkedSyncSection = useWorkspaceStore((s) => s.insertLinkedSyncSection);
   const updateWatchedSourceContent = useWorkspaceStore((s) => s.updateWatchedSourceContent);
 
   const [isSplitDragging, setIsSplitDragging] = useState(false);
@@ -197,6 +202,14 @@ export const SplitWatchView: React.FC = () => {
         if (!undo || undo.after !== useEditorStore.getState().documentText) return false;
         apply(undo.before);
         undo = null;
+        return true;
+      },
+      applyScopedEdit: (nextText: string) => {
+        const before = useEditorStore.getState().documentText;
+        if (before === nextText) return true;
+        apply(nextText);
+        undo = { before, after: nextText };
+        editor.showUndoBanner(1);
         return true;
       },
     });
@@ -257,9 +270,30 @@ export const SplitWatchView: React.FC = () => {
       ).then((res) => {
         if (seq !== editSeqRef.current) return;
         const current = useEditorStore.getState();
-        if (current.pauseLocked || current.documentText !== editorState.documentText ||
-            useWorkspaceStore.getState().watchedSourceContent !== nextContent) return;
-        current.setDocumentText(res.markdown);
+        const ws = useWorkspaceStore.getState();
+        if (
+          current.pauseLocked ||
+          ws.noteConflict ||
+          current.documentText !== editorState.documentText ||
+          ws.watchedSourceContent !== nextContent
+        ) {
+          return;
+        }
+        // Only update an explicit, unambiguous, unedited sync region — never replace the whole note.
+        if (ws.watchedSourceName) {
+          const update = applySyncRegionUpdate(
+            current.documentText,
+            ws.watchedSourceName,
+            res.markdown,
+            'lf',
+          );
+          if (update.status === 'updated' && update.changed) {
+            if (!current.applyScopedEdit(update.note)) {
+              current.setDocumentText(update.note);
+              ws.scheduleAutoSave(update.note);
+            }
+          }
+        }
         if (res.fallbackNote) current.showStatusNote(res.fallbackNote);
       }).catch(() => {
         if (seq === editSeqRef.current) editorState.showStatusNote('Source preview failed');
@@ -318,6 +352,9 @@ export const SplitWatchView: React.FC = () => {
       : showCountdown
         ? `Settling in ${Math.max(1, Math.ceil(settlingRemainingMs / 1000))}s…`
         : 'Synced';
+
+  const syncRegionState = parseSyncRegion(documentText);
+  const canInsertSyncSection = Boolean(watchedSourceName && syncRegionState.status === 'none');
 
   const sourceText = watchedSourceContent ?? '';
   const sourceLines = watchedSourceContent !== null
@@ -425,6 +462,15 @@ export const SplitWatchView: React.FC = () => {
               </select>
             ) : null}
 
+            {canInsertSyncSection ? (
+              <Button
+                label="Insert synced section"
+                variant="ghost"
+                size="sm"
+                onClick={() => void insertLinkedSyncSection()}
+              />
+            ) : null}
+
             {watchedSourceName ? (
               <button
                 type="button"
@@ -464,7 +510,7 @@ export const SplitWatchView: React.FC = () => {
               className="drift-mono"
               style={{ fontSize: 11, color: 'var(--text-tertiary)' }}
             >
-              UTF-8 · LF
+              UTF-8 · {formatLineEndingLabel(watchedSourceLineEnding)}
             </span>
           </Stack>
         </Stack>

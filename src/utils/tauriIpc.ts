@@ -5,10 +5,84 @@ import {
   type ConvertBlockResponse,
   type FilePayload,
   type HistorySnapshot,
+  type IpcError,
+  type IpcErrorCode,
+  type NoteFileChangedEvent,
   type SourceFileUpdatedEvent,
   type WorkspaceFile,
   type WorkspaceTree,
+  type WriteFileResult,
 } from '../types/ipc';
+
+const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<IpcErrorCode>([
+  'not_found',
+  'already_exists',
+  'permission_denied',
+  'trash_unavailable',
+  'workspace_locked',
+  'invalid_utf8',
+  'invalid_input',
+  'io_error',
+]);
+
+export class DriftIpcError extends Error {
+  readonly code: IpcErrorCode;
+  readonly path?: string;
+  readonly detail?: string;
+
+  constructor(err: IpcError) {
+    super(err.message);
+    this.name = 'DriftIpcError';
+    this.code = err.code;
+    this.path = err.path;
+    this.detail = err.detail;
+  }
+}
+
+export function parseIpcError(err: unknown, fallback = 'Operation failed'): DriftIpcError {
+  if (err instanceof DriftIpcError) {
+    return err;
+  }
+  if (err && typeof err === 'object') {
+    const candidate = err as Partial<IpcError> & { message?: unknown };
+    if (
+      typeof candidate.code === 'string' &&
+      KNOWN_ERROR_CODES.has(candidate.code) &&
+      typeof candidate.message === 'string'
+    ) {
+      return new DriftIpcError({
+        code: candidate.code as IpcErrorCode,
+        message: candidate.message,
+        path: typeof candidate.path === 'string' ? candidate.path : undefined,
+        detail: typeof candidate.detail === 'string' ? candidate.detail : undefined,
+      });
+    }
+    if (err instanceof Error) {
+      return new DriftIpcError({
+        code: 'io_error',
+        message: err.message || fallback,
+      });
+    }
+  }
+  if (typeof err === 'string' && err.trim()) {
+    try {
+      const parsed = JSON.parse(err) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        return parseIpcError(parsed, fallback);
+      }
+    } catch {
+      // Plain string error from Rust or mock.
+    }
+    return new DriftIpcError({
+      code: 'io_error',
+      message: err,
+    });
+  }
+  return new DriftIpcError({
+    code: 'io_error',
+    message: fallback,
+  });
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -19,7 +93,11 @@ async function invokeTauri<T>(
   args?: Record<string, unknown>,
 ): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (err) {
+    throw parseIpcError(err, `Command failed: ${cmd}`);
+  }
 }
 
 /**
@@ -111,14 +189,14 @@ export async function invokeOpenWorkspaceFolder(
   path: string,
 ): Promise<WorkspaceTree> {
   if (!isTauriRuntime()) {
-    throw new Error(DESKTOP_RUNTIME_ERROR);
+    throw new DriftIpcError({ code: 'io_error', message: DESKTOP_RUNTIME_ERROR });
   }
   return invokeTauri<WorkspaceTree>('open_workspace_folder', { path });
 }
 
 export async function invokeReadFile(path: string): Promise<FilePayload> {
   if (!isTauriRuntime()) {
-    throw new Error(DESKTOP_RUNTIME_ERROR);
+    throw new DriftIpcError({ code: 'io_error', message: DESKTOP_RUNTIME_ERROR });
   }
   return invokeTauri<FilePayload>('read_file', { path });
 }
@@ -126,9 +204,34 @@ export async function invokeReadFile(path: string): Promise<FilePayload> {
 export async function invokeWriteFile(
   path: string,
   content: string,
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invokeTauri<void>('write_file', { path, content });
+  expectedRevision: string | null,
+): Promise<WriteFileResult> {
+  if (!isTauriRuntime()) {
+    return {
+      status: 'saved',
+      revision: expectedRevision ?? 'browser-demo',
+      wordCount: content.trim() ? content.trim().split(/\s+/).length : 0,
+      lineEnding: content.includes('\r\n') ? 'crlf' : 'lf',
+    };
+  }
+  return invokeTauri<WriteFileResult>('write_file', {
+    path,
+    content,
+    expectedRevision,
+  });
+}
+
+export async function invokeSaveNoteCopy(
+  originalPath: string,
+  content: string,
+): Promise<WorkspaceFile> {
+  if (!isTauriRuntime()) {
+    throw new DriftIpcError({ code: 'io_error', message: DESKTOP_RUNTIME_ERROR });
+  }
+  return invokeTauri<WorkspaceFile>('save_note_copy', {
+    originalPath,
+    content,
+  });
 }
 
 export async function invokeCreateNote(
@@ -136,7 +239,7 @@ export async function invokeCreateNote(
   name: string,
 ): Promise<WorkspaceFile> {
   if (!isTauriRuntime()) {
-    throw new Error(DESKTOP_RUNTIME_ERROR);
+    throw new DriftIpcError({ code: 'io_error', message: DESKTOP_RUNTIME_ERROR });
   }
   return invokeTauri<WorkspaceFile>('create_note', { folderPath, name });
 }
@@ -147,7 +250,7 @@ export async function invokeRenameOrDeleteNote(
   newName?: string,
 ): Promise<WorkspaceFile | null> {
   if (!isTauriRuntime()) {
-    throw new Error(DESKTOP_RUNTIME_ERROR);
+    throw new DriftIpcError({ code: 'io_error', message: DESKTOP_RUNTIME_ERROR });
   }
   return invokeTauri<WorkspaceFile | null>('rename_or_delete_note', {
     path,
@@ -168,6 +271,20 @@ export async function invokeRecordHistorySnapshot(
     });
   } catch {
     // Non-fatal snapshot error; never block writing flow.
+  }
+}
+
+export async function invokeWatchNoteFile(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invokeTauri<void>('watch_note_file', { path });
+}
+
+export async function invokeStopWatchingNote(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invokeTauri<void>('stop_watching_note');
+  } catch {
+    // Ignore stop errors.
   }
 }
 
@@ -212,6 +329,18 @@ export async function listenSourceFileUpdated(
   }
   const { listen } = await import('@tauri-apps/api/event');
   return listen<SourceFileUpdatedEvent>('source-file-updated', (ev) => {
+    handler(ev.payload);
+  });
+}
+
+export async function listenNoteFileChanged(
+  handler: (event: NoteFileChangedEvent) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<NoteFileChangedEvent>('note-file-changed', (ev) => {
     handler(ev.payload);
   });
 }

@@ -29,6 +29,7 @@ export interface EditorActionsBridge {
   undoFormat: (latestOnly?: boolean) => boolean;
   forceConvert: () => void;
   formatDocument: () => Promise<void>;
+  applyScopedEdit?: (nextText: string) => boolean;
 }
 
 export interface UndoBannerState {
@@ -105,6 +106,7 @@ export interface EditorState {
   triggerForceConvert: () => void;
   triggerAiPolish: () => void;
   triggerFormatDocument: () => Promise<void>;
+  applyScopedEdit: (nextText: string) => boolean;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -405,5 +407,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   triggerFormatDocument: async () => {
     await get().editorActions?.formatDocument();
+  },
+
+  applyScopedEdit: (nextText: string) => {
+    const bridge = get().editorActions;
+    if (bridge?.applyScopedEdit) {
+      return bridge.applyScopedEdit(nextText);
+    }
+    return false;
   },
 }));

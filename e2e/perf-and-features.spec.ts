@@ -520,6 +520,9 @@ test.describe('CI Perf Baseline, Ollama Polish & New UX Features', () => {
     );
     expect(fontVariant).toContain('tabular-nums');
 
+    // Explicit opt-in sync section before source edits update the synced preview region.
+    await leftPane.getByRole('button', { name: 'Insert synced section' }).click();
+
     // Toggle into Edit mode
     const editToggle = leftPane.getByRole('button', { name: /Edit source file/i });
     await expect(editToggle).toBeVisible();

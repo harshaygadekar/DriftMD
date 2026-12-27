@@ -1,13 +1,15 @@
 import type { EditorView } from '@codemirror/view';
 import React, { useEffect, useRef } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, RotateCw, X } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
 import { Theme } from '@astryxdesign/core/theme';
 import { CommandPalette } from './components/CommandPalette';
 import { HeadingPreview } from './components/HeadingPreview';
 import { useHeadingPreview } from './utils/headingPreview';
 import { MainCanvas } from './components/MainCanvas';
+import { NoteConflictDialog } from './components/NoteConflictDialog';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
@@ -18,7 +20,7 @@ import { SPLIT_AUTO_COLLAPSE_WIDTH, useUiStore } from './store/uiStore';
 import { flushPendingEdits, useWorkspaceStore } from './store/workspaceStore';
 import { getTauriWindow } from './utils/tauriWindow';
 import { applyDocumentTheme, driftTheme } from './theme/driftTheme';
-import { listenSourceFileUpdated } from './utils/tauriIpc';
+import { listenNoteFileChanged, listenSourceFileUpdated } from './utils/tauriIpc';
 
 function isFormInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -53,6 +55,10 @@ export const App: React.FC = () => {
   const triggerAiPolish = useEditorStore((s) => s.triggerAiPolish);
   const openFolderDialog = useWorkspaceStore((s) => s.openFolderDialog);
   const applySourceFileUpdate = useWorkspaceStore((s) => s.applySourceFileUpdate);
+  const handleNoteFileChanged = useWorkspaceStore((s) => s.handleNoteFileChanged);
+  const noteConflict = useWorkspaceStore((s) => s.noteConflict);
+  const canRetrySave = useWorkspaceStore((s) => s.canRetrySave);
+  const retrySave = useWorkspaceStore((s) => s.retrySave);
   const errorMessage = useWorkspaceStore((s) => s.errorMessage);
   const clearError = useWorkspaceStore((s) => s.clearError);
 
@@ -70,7 +76,7 @@ export const App: React.FC = () => {
     let cleanup: (() => void) | null = null;
     let mounted = true;
     void listenSourceFileUpdated((payload) => {
-      if (mounted) applySourceFileUpdate(payload);
+      if (mounted) void applySourceFileUpdate(payload);
     }).then((unlisten) => {
       if (mounted) {
         cleanup = unlisten;
@@ -83,6 +89,25 @@ export const App: React.FC = () => {
       cleanup?.();
     };
   }, [applySourceFileUpdate]);
+
+  // Subscribe to Rust `note-file-changed` events for external note edit / deletion detection.
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let mounted = true;
+    void listenNoteFileChanged((payload) => {
+      if (mounted) handleNoteFileChanged(payload);
+    }).then((unlisten) => {
+      if (mounted) {
+        cleanup = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+    return () => {
+      mounted = false;
+      cleanup?.();
+    };
+  }, [handleNoteFileChanged]);
 
   useEffect(() => {
     applyDocumentTheme(themeMode);
@@ -109,7 +134,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || useHeadingPreview.getState()) return;
+      if (e.defaultPrevented || useHeadingPreview.getState() || useWorkspaceStore.getState().noteConflict) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
 
@@ -185,8 +210,15 @@ export const App: React.FC = () => {
     // WebViews can deliver native undo as beforeinput rather than a key binding.
     // Leave ordinary typing history to CodeMirror and form controls.
     const handleUndo = (e: KeyboardEvent | InputEvent) => {
-      if (useHeadingPreview.getState() || e.defaultPrevented || e.isComposing || commandPaletteOpen || settingsOpen ||
-          isFormInputTarget(e.target)) return;
+      if (
+        useHeadingPreview.getState() ||
+        useWorkspaceStore.getState().noteConflict ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        commandPaletteOpen ||
+        settingsOpen ||
+        isFormInputTarget(e.target)
+      ) return;
       if (e instanceof KeyboardEvent) {
         if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey ||
             e.key.toLowerCase() !== 'z') return;
@@ -246,49 +278,63 @@ export const App: React.FC = () => {
 
         <StatusBar />
 
-        {errorMessage ? (
+        {errorMessage && !noteConflict ? (
           <aside
             role="alert"
             aria-live="assertive"
             style={{
               position: 'fixed',
-              right: 14,
-              bottom: 38,
-              maxWidth: 'min(420px, calc(100vw - 28px))',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              padding: '8px 10px 8px 12px',
-              borderRadius: 8,
+              right: 'var(--spacing-3)',
+              bottom: 'var(--spacing-10)',
+              maxWidth: 'min(28rem, calc(100vw - var(--spacing-6)))',
+              borderRadius: 'var(--radius-md)',
               background: 'var(--surface-popover)',
               border: '1px solid var(--border-strong)',
               borderLeft: '3px solid var(--state-danger)',
               boxShadow: 'var(--shadow-popover)',
-              color: 'var(--text-primary)',
-              fontSize: 12.5,
-              lineHeight: 1.4,
               zIndex: 'var(--z-tooltip)',
             }}
           >
-            <AlertCircle
-              size={15}
-              strokeWidth={1.75}
-              aria-hidden="true"
-              style={{ color: 'var(--state-danger)', flexShrink: 0 }}
-            />
-            <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
-              {errorMessage}
-            </span>
-            <Button
-              label="Dismiss"
-              variant="ghost"
-              size="sm"
-              icon={<X size={13} strokeWidth={1.75} />}
-              onClick={clearError}
-            />
+            <Stack
+              direction="horizontal"
+              vAlign="center"
+              gap={2}
+              paddingInline={3}
+              paddingBlock={2}
+            >
+              <AlertCircle
+                size={15}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                style={{ color: 'var(--state-danger)', flexShrink: 0 }}
+              />
+              <Text
+                type="supporting"
+                style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
+              >
+                {errorMessage}
+              </Text>
+              {canRetrySave ? (
+                <Button
+                  label="Retry save"
+                  variant="secondary"
+                  size="sm"
+                  icon={<RotateCw size={13} strokeWidth={1.75} />}
+                  onClick={() => void retrySave()}
+                />
+              ) : null}
+              <Button
+                label="Dismiss"
+                variant="ghost"
+                size="sm"
+                icon={<X size={13} strokeWidth={1.75} />}
+                onClick={clearError}
+              />
+            </Stack>
           </aside>
         ) : null}
 
+        <NoteConflictDialog />
         <HeadingPreview />
         <CommandPalette />
         <SettingsDrawer />
