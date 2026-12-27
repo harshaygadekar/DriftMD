@@ -22,7 +22,17 @@ fn code_statement_prefix_re() -> &'static Regex {
 fn assignment_code_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"^[A-Za-z_$][\w$.]*\s*=\s*(?:/[^/\n]+/[gimsuvy]*|["'`{\[\(]|\w+\s*\(|\w+\s*=>|\d)"#)
+        Regex::new(
+            r#"^[A-Za-z_$][\w$.]*\s*=\s*(?:/(?:\\.|[^/\\*\s\n])(?:\\.|[^/\\\n])*/[gimsuvy]*|["'`{\[\(]|(?:(?:new|await)\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(|\w+\s*=>|\d)"#,
+        )
+        .expect("valid regex")
+    })
+}
+
+fn js_regex_assign_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"^[A-Za-z_$][\w$.]*\s*=\s*/(?:\\.|[^/\\*\s\n])(?:\\.|[^/\\\n])*/[gimsuvy]*\s*;?$"#)
             .expect("valid regex")
     })
 }
@@ -43,12 +53,51 @@ fn example_re() -> &'static Regex {
     })
 }
 
-fn standalone_call_re() -> &'static Regex {
+fn standalone_call_prefix_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\([^)\n]*\);?$"#)
-            .expect("valid regex")
+        Regex::new(r#"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\("#).expect("valid regex")
     })
+}
+
+fn is_standalone_call(trimmed: &str) -> bool {
+    let body = trimmed.strip_suffix(';').unwrap_or(trimmed);
+    let Some(m) = standalone_call_prefix_re().find(body) else {
+        return false;
+    };
+    if !body.ends_with(')') {
+        return false;
+    }
+    let mut depth: usize = 0;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let slice = &body[m.end() - 1..];
+    for (idx, ch) in slice.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => in_quote = Some(ch),
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return idx + ch.len_utf8() == slice.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn css_rule_re() -> &'static Regex {
@@ -80,7 +129,7 @@ fn inline_code_re() -> &'static Regex {
                 r#"(?P<chain>(?:\b[A-Za-z_$][\w$]*)?(?:\.[A-Za-z_$][\w$]*\([^)\n]*\))+(?:\.[A-Za-z_$][\w$]*\([^)\n]*\))*)"#,
                 r#"|(?P<dotmethod>(?:^|[^A-Za-z0-9_$`])(\.[A-Za-z_$][\w$]*\(\)))"#,
                 r#"|(?P<fncall>\b[A-Za-z_$][\w$]*\([^)\n]*\))"#,
-                r#"|(?P<regex>/(?:\\.|[^/\\\s\n])(?:\\.|[^/\\\n])*/[gimsuvy]*)"#,
+                r#"|(?P<regex>/(?:\\.|[^/\\*\s\n])(?:\\.|[^/\\\n])*/[gimsuvy]*)"#,
                 r#"|(?P<escape>\\[dDsSwWbBntrfv][+*?]?)"#,
                 r#"|(?P<construct>\b(?:async/await|try\.\.\.catch|if/else(?:\s+if)?|Promise|RegExp|undefined|typeof|instanceof)\b)"#,
             ),
@@ -98,8 +147,9 @@ pub fn warm_up() {
     let _ = standalone_method_chain_re();
     let _ = code_statement_prefix_re();
     let _ = assignment_code_re();
+    let _ = js_regex_assign_re();
     let _ = control_flow_code_re();
-    let _ = standalone_call_re();
+    let _ = standalone_call_prefix_re();
     let _ = example_re();
     let _ = css_rule_re();
     let _ = html_tag_re();
@@ -112,6 +162,7 @@ pub fn warm_up() {
 pub fn apply_code_detection(
     input: &str,
     language_hint: Option<&str>,
+    strip_code_comments: bool,
 ) -> (String, Option<String>, Vec<String>) {
     let lines: Vec<&str> = input.lines().collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len() + 8);
@@ -149,12 +200,69 @@ pub fn apply_code_detection(
             continue;
         }
 
+        // When comment stripping is disabled, preserve unstripped `/* ... */` blocks verbatim
+        // so interior code lines are never fenced apart from their comment delimiters.
+        if !strip_code_comments && trimmed.starts_with("/*") {
+            if trimmed.ends_with("*/") && trimmed.len() >= 4 {
+                out.push(line.to_string());
+                i += 1;
+                continue;
+            }
+            let mut end_idx = None;
+            let mut j = i + 1;
+            while j < lines.len() {
+                if lines[j].trim().starts_with("```") {
+                    break;
+                }
+                if lines[j].trim().ends_with("*/") {
+                    end_idx = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(close_idx) = end_idx {
+                for &comment_line in &lines[i..=close_idx] {
+                    out.push(comment_line.to_string());
+                }
+                i = close_idx + 1;
+                continue;
+            }
+        }
+
+        // Check for trailing inline `<prose> /* <code> */` when comment stripping is enabled.
+        let inline_comment_code = if strip_code_comments {
+            extract_trailing_inline_comment_code(trimmed)
+        } else {
+            None
+        };
+
         // Check for standalone or multi-line code block.
-        let example = example_re().captures(trimmed).and_then(|caps| caps.get(1));
-        if example.is_some() || is_code_block_line(trimmed) {
+        let example = if inline_comment_code.is_none() {
+            example_re().captures(trimmed).and_then(|caps| caps.get(1))
+        } else {
+            None
+        };
+        if inline_comment_code.is_some() || example.is_some() || is_code_block_line(trimmed) {
             let mut j = i;
             let mut code_lines: Vec<&str> = Vec::new();
-            if let Some(snippet) = example {
+            if let Some((prefix, snippet)) = inline_comment_code {
+                let (wrapped_prefix, prefix_changed, prefix_lang) =
+                    if prefix.starts_with('#') || is_table_separator(prefix) {
+                        (prefix.to_string(), false, None)
+                    } else {
+                        wrap_inline_code_in_prose(prefix)
+                    };
+                if prefix_changed {
+                    push_unique_rule(&mut rules, "inline_code");
+                }
+                if detected_lang.is_none() {
+                    detected_lang = prefix_lang;
+                }
+                out.push(wrapped_prefix);
+                code_lines.push(snippet);
+                push_unique_rule(&mut rules, "strip_comment");
+                j += 1;
+            } else if let Some(snippet) = example {
                 out.push(trimmed[..snippet.start()].trim_end().to_string());
                 code_lines.push(snippet.as_str());
                 j += 1;
@@ -287,7 +395,7 @@ fn is_code_block_line(trimmed: &str) -> bool {
         || code_statement_prefix_re().is_match(trimmed)
         || assignment_code_re().is_match(trimmed)
         || control_flow_code_re().is_match(trimmed)
-        || standalone_call_re().is_match(trimmed)
+        || is_standalone_call(trimmed)
         || css_rule_re().is_match(trimmed)
         || html_tag_re().is_match(trimmed)
         || trimmed == "{"
@@ -308,7 +416,7 @@ fn is_code_continuation_line(line: &str, existing_code: &[&str]) -> bool {
     let indented = line.starts_with("  ") || line.starts_with('\t');
     let json_prop = trimmed.starts_with('"') && trimmed.contains("\":");
     let closes_call = trimmed.strip_suffix('}').is_some_and(|call| {
-        standalone_call_re().is_match(call.trim_end())
+        is_standalone_call(call.trim_end())
     });
     closes_call || indented || json_prop || trimmed == "}" || trimmed == "};" || trimmed == "]" || trimmed == ");"
 }
@@ -320,7 +428,7 @@ fn looks_like_prose_sentence(trimmed: &str) -> bool {
         || standalone_method_chain_re().is_match(trimmed)
         || assignment_code_re().is_match(trimmed)
         || control_flow_code_re().is_match(trimmed)
-        || standalone_call_re().is_match(trimmed)
+        || is_standalone_call(trimmed)
     {
         return false;
     }
@@ -355,13 +463,16 @@ pub fn infer_language(code: &str, language_hint: Option<&str>) -> String {
 
     // JS / TS
     for kw in [
-        "const ", "let ", "var ", "=>", "console.log", ".trim(", ".replace(", ".map(",
+        "const ", "let ", "var ", "=>", "console.", ".trim(", ".replace(", ".map(",
         ".filter(", ".reduce(", ".test(", ".match(", ".split(", "function ", "===", "!==",
         "async ", "await ",
     ] {
         if code.contains(kw) {
             js_score += 2;
         }
+    }
+    if code.lines().any(|line| js_regex_assign_re().is_match(line.trim())) {
+        js_score += 2;
     }
     for kw in ["interface ", ": string", ": number", ": boolean", "type ", "readonly "] {
         if code.contains(kw) {
@@ -643,7 +754,27 @@ fn wrap_quoted_strings_outside_backticks(text: &str) -> (String, bool) {
     (out, changed)
 }
 
-/// Splits text into `(is_inside_backticks, slice)` segments.
+/// Extracts `(prose_prefix, code_snippet)` from a trailing inline comment `<prose> /* <code> */`
+/// only when the comment body is non-empty, contains no nested `*/`, and classifies as code.
+fn extract_trailing_inline_comment_code(trimmed: &str) -> Option<(&str, &str)> {
+    if !trimmed.ends_with("*/") || trimmed.starts_with("/*") || trimmed.len() < 5 {
+        return None;
+    }
+    let without_close = &trimmed[..trimmed.len() - 2];
+    let open_idx = without_close.rfind("/*")?;
+    let prefix = without_close[..open_idx].trim_end();
+    if prefix.is_empty() || prefix.bytes().filter(|&b| b == b'`').count() % 2 != 0 {
+        return None;
+    }
+    let inner = without_close[open_idx + 2..].trim();
+    if inner.is_empty() || inner.contains("*/") || !is_code_block_line(inner) {
+        return None;
+    }
+    Some((prefix, inner))
+}
+
+/// Splits text into `(is_protected, slice)` segments, protecting both backtick spans
+/// and inline `/* ... */` comments so inline wrapping never double-wraps or mutates comments.
 fn split_backtick_segments(text: &str) -> Vec<(bool, &str)> {
     let mut segments = Vec::new();
     let bytes = text.as_bytes();
@@ -660,6 +791,17 @@ fn split_backtick_segments(text: &str) -> Vec<(bool, &str)> {
                 }
                 segments.push((true, &text[i..=close_idx]));
                 i = close_idx + 1;
+                plain_start = i;
+                continue;
+            }
+        } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            if let Some(rel_close) = text[(i + 2)..].find("*/") {
+                let close_end = i + 2 + rel_close + 2;
+                if i > plain_start {
+                    segments.push((false, &text[plain_start..i]));
+                }
+                segments.push((true, &text[i..close_end]));
+                i = close_end;
                 plain_start = i;
                 continue;
             }

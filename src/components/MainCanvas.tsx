@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { BookOpen, FileCode2 } from 'lucide-react';
 import { Stack } from '@astryxdesign/core/Stack';
 import { DriftCodeMirror, type EditorHandle } from '../editor/DriftCodeMirror';
+import { setSettledBlockEffect } from '../editor/driftExtension';
 import { useEditorStore } from '../store/editorStore';
 import { useUiStore } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
@@ -153,6 +154,25 @@ export const MainCanvas: React.FC<EditorHandle> = ({ editorRef }) => {
         <Stack
           className={viewMode === 'raw' ? 'drift-sheet drift-source' : 'drift-sheet'}
           direction="vertical"
+          onMouseDown={(e) => {
+            if (e.button !== 0 || e.target !== e.currentTarget) return;
+            const view = editorRef.current;
+            if (!view) return;
+            const editorRect = view.dom.getBoundingClientRect();
+            if (e.clientY >= editorRect.bottom) {
+              e.preventDefault();
+              const end = view.state.doc.length;
+              view.dispatch({
+                selection: { anchor: end },
+                effects:
+                  viewMode === 'flow'
+                    ? [setSettledBlockEffect.of({ blockIndex: null, justSettled: false })]
+                    : [],
+                scrollIntoView: true,
+              });
+              view.focus();
+            }
+          }}
           style={{
             maxWidth: viewMode === 'raw' ? '68rem' : '52rem',
             width: '100%',

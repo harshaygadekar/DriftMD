@@ -328,8 +328,11 @@ function renderBlockNode(node: MdastNode, themeMode: ThemeMode): HTMLElement | n
           li.appendChild(labelSpan);
           contentTarget = labelSpan;
         }
-        for (const child of item.children ?? []) {
-          if (child.type === 'paragraph') {
+        const children = item.children ?? [];
+        const wrapParagraphs =
+          children.length > 1 && children.some((c) => c.type === 'paragraph');
+        for (const child of children) {
+          if (child.type === 'paragraph' && !wrapParagraphs) {
             renderInlineChildren(contentTarget, child.children);
           } else {
             const sub = renderBlockNode(child, themeMode);
@@ -399,7 +402,7 @@ export interface SettledBlockWidgetOptions {
   markdown: string;
   themeMode: ThemeMode;
   justSettled: boolean;
-  onUnfold: (pos: number) => void;
+  onUnfold: (pos: number, clickX?: number) => void;
 }
 
 /**
@@ -432,7 +435,7 @@ export class SettledBlockWidget extends WidgetType {
   private readonly markdown: string;
   private readonly themeMode: ThemeMode;
   private readonly justSettled: boolean;
-  private readonly onUnfold: (pos: number) => void;
+  private readonly onUnfold: (pos: number, clickX?: number) => void;
 
   constructor(opts: SettledBlockWidgetOptions) {
     super();
@@ -510,7 +513,10 @@ export class SettledBlockWidget extends WidgetType {
         return;
       }
       e.preventDefault();
-      this.onUnfold(view.posAtDOM(wrapper) + this.resolveClickOffset(content, e));
+      this.onUnfold(
+        view.posAtDOM(wrapper) + this.resolveClickOffset(content, e),
+        e.clientX,
+      );
     });
 
     return wrapper;

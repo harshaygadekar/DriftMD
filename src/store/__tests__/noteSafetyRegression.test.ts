@@ -389,10 +389,7 @@ describe('Track A note safety store behavior (A1–A4 + CRLF)', () => {
   it('PR#12 #9: mapFormatUndoThroughUpdate clears format-undo record on driftScopedSyncAnnotation', () => {
     const state = EditorState.create({ doc: 'Intro\n\n## Formatted\n\nOutro' });
     const record = {
-      from: 7,
-      to: 19,
-      rawText: 'Formatted',
-      formattedText: '## Formatted',
+      segments: [{ from: 7, to: 19, rawText: 'Formatted' }],
       isLatestEdit: true,
     };
 
@@ -402,8 +399,8 @@ describe('Track A note safety store behavior (A1–A4 + CRLF)', () => {
     });
     const mapped = mapFormatUndoThroughUpdate(record, { transactions: [normalTr] });
     expect(mapped).not.toBeNull();
-    expect(mapped?.from).toBe(14);
-    expect(mapped?.to).toBe(26);
+    expect(mapped?.segments[0]?.from).toBe(14);
+    expect(mapped?.segments[0]?.to).toBe(26);
     expect(mapped?.isLatestEdit).toBe(false);
 
     // Scoped sync full-document replacement clears the record so format-undo cannot clobber the note.
