@@ -394,10 +394,22 @@ fn workspace_scan_auto_matches_companion_source_and_supports_crud_and_history() 
     let tree = scan_workspace_folder(&temp_dir).expect("scan workspace");
     assert_eq!(tree.files.len(), 1);
     assert_eq!(tree.files[0].name, "patterns.md");
-    assert_eq!(tree.files[0].linked_source.as_deref(), Some("patterns.js"));
+    assert_eq!(tree.files[0].linked_source, None);
+    assert_eq!(tree.files[0].linked_source_path, None);
     assert_eq!(tree.source_files.len(), 2);
 
-    // Create, rename, and delete a note on disk.
+    // Create, rename, and delete a note on disk (using a local trash dir stub in this unit test
+    // so the test runner does not leave artifacts in the user's real OS Recycle Bin).
+    struct TempTrash(std::path::PathBuf);
+    impl crate::file_safety::TrashBackend for TempTrash {
+        fn move_to_trash(&self, path: &std::path::Path) -> Result<(), crate::file_safety::IpcError> {
+            let dest = self.0.join(path.file_name().unwrap());
+            std::fs::rename(path, dest).map_err(|e| crate::file_safety::IpcError::from_io(e, "trash", path))
+        }
+    }
+    let trash_dir = temp_dir.join(".test-trash");
+    std::fs::create_dir_all(&trash_dir).expect("create test trash dir");
+
     let created = create_note_in_folder(&temp_dir, "arrays").expect("create note");
     assert_eq!(created.name, "arrays.md");
     assert!(temp_dir.join("arrays.md").exists());
@@ -413,14 +425,16 @@ fn workspace_scan_auto_matches_companion_source_and_supports_crud_and_history() 
     assert!(temp_dir.join("array-methods.md").exists());
     assert!(!temp_dir.join("arrays.md").exists());
 
-    let deleted = rename_or_delete_note_on_disk(
+    let deleted = crate::commands::rename_or_delete_note_on_disk_with_trash(
         std::path::Path::new(&renamed.path),
         "delete",
         None,
+        &TempTrash(trash_dir.clone()),
     )
     .expect("delete note");
     assert!(deleted.is_none());
     assert!(!temp_dir.join("array-methods.md").exists());
+    assert!(trash_dir.join("array-methods.md").exists());
 
     // Record block snapshot to `.driftmd/history.json`.
     append_history_snapshot(
@@ -544,7 +558,7 @@ fn note_create_and_rename_reject_empty_invalid_and_traversal_names() {
     for name in invalid_names {
         let err = create_note_in_folder(&temp_dir, name)
             .expect_err(&format!("expected create_note error for {name:?}"));
-        assert!(!err.is_empty(), "error message must be non-empty for {name:?}");
+        assert!(!err.message.is_empty(), "error message must be non-empty for {name:?}");
     }
 
     let valid = create_note_in_folder(&temp_dir, "valid-note").expect("create valid note");
@@ -555,7 +569,7 @@ fn note_create_and_rename_reject_empty_invalid_and_traversal_names() {
             Some(name),
         )
         .expect_err(&format!("expected rename error for {name:?}"));
-        assert!(!err.is_empty(), "error message must be non-empty for {name:?}");
+        assert!(!err.message.is_empty(), "error message must be non-empty for {name:?}");
     }
 
     let traversal_path = temp_dir.join("..").join("outside.md");
@@ -567,7 +581,7 @@ fn note_create_and_rename_reject_empty_invalid_and_traversal_names() {
         None,
     )
     .expect_err("rename without new_name must error");
-    assert!(missing_name.contains("required"));
+    assert!(missing_name.message.contains("required"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

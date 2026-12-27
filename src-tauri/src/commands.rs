@@ -1,8 +1,13 @@
 use crate::engine;
 use crate::engine::ollama;
+use crate::file_safety::{
+    atomic_write_bytes, read_file_with_revision, reject_parent_dir_traversal,
+    save_note_copy_on_disk, trash_file_with_backend, write_file_checked_with_hook, IpcError,
+    IpcErrorCode, LineEnding, OsTrashBackend, PathLockRegistry, TrashBackend, WriteFileResult,
+    WorkspaceLockState,
+};
 use crate::watcher::{self, WatcherState};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
@@ -131,6 +136,8 @@ pub struct FilePayload {
     pub path: String,
     pub content: String,
     pub word_count: usize,
+    pub revision: String,
+    pub line_ending: LineEnding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +156,8 @@ pub struct SourceFileUpdatedEvent {
     pub source_path: String,
     pub target_md_path: String,
     pub source_content: String,
+    pub source_revision: String,
+    pub source_line_ending: LineEnding,
     pub converted_markdown: String,
     pub detected_language: Option<String>,
     pub duration_ms: f64,
@@ -162,30 +171,34 @@ fn is_watchable_source_ext(ext: &str) -> bool {
     matches!(ext, "js" | "jsx" | "ts" | "tsx" | "py")
 }
 
-fn sanitize_note_filename(name: &str) -> Result<String, String> {
+fn sanitize_note_filename(name: &str) -> Result<String, IpcError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err("Note name cannot be empty".to_string());
+        return Err(IpcError::invalid_input("Note name cannot be empty", None));
     }
     if trimmed.contains('\0') {
-        return Err("Note name cannot contain null bytes".to_string());
+        return Err(IpcError::invalid_input(
+            "Note name cannot contain null bytes",
+            None,
+        ));
     }
     if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
-        return Err(
-            "Note name cannot contain path separators or traversal sequences ('..')".to_string(),
-        );
+        return Err(IpcError::invalid_input(
+            "Note name cannot contain path separators or traversal sequences ('..')",
+            None,
+        ));
     }
     if trimmed == "." {
-        return Err("Note name cannot be '.'".to_string());
+        return Err(IpcError::invalid_input("Note name cannot be '.'", None));
     }
     if trimmed
         .chars()
         .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
     {
-        return Err(
-            "Note name contains invalid filename characters (< > : \" | ? * or control characters)"
-                .to_string(),
-        );
+        return Err(IpcError::invalid_input(
+            "Note name contains invalid filename characters (< > : \" | ? * or control characters)",
+            None,
+        ));
     }
     let normalized = if trimmed.to_ascii_lowercase().ends_with(".md") {
         trimmed.to_string()
@@ -194,14 +207,19 @@ fn sanitize_note_filename(name: &str) -> Result<String, String> {
     };
     let stem = normalized[..normalized.len() - 3].trim();
     if stem.is_empty() {
-        return Err("Note name cannot be empty".to_string());
+        return Err(IpcError::invalid_input("Note name cannot be empty", None));
     }
     Ok(normalized)
 }
 
-pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
+pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, IpcError> {
     if !root.exists() || !root.is_dir() {
-        return Err(format!("Folder does not exist: {}", root.display()));
+        return Err(IpcError::new(
+            IpcErrorCode::NotFound,
+            format!("Folder does not exist: {}", root.display()),
+            Some(root),
+            None,
+        ));
     }
 
     let folder_name = root
@@ -210,12 +228,10 @@ pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
         .unwrap_or("workspace")
         .to_string();
 
-    let entries = fs::read_dir(root)
-        .map_err(|e| format!("Failed to read folder {}: {e}", root.display()))?;
+    let entries = fs::read_dir(root).map_err(|e| IpcError::from_io(e, "read folder", root))?;
 
     let mut md_paths: Vec<PathBuf> = Vec::new();
     let mut source_files: Vec<SourceFileEntry> = Vec::new();
-    let mut source_by_stem: HashMap<String, (String, String)> = HashMap::new();
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -238,11 +254,6 @@ pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
             md_paths.push(path);
         } else if is_watchable_source_ext(&ext) {
             let full = path.to_string_lossy().to_string();
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                source_by_stem
-                    .entry(stem.to_ascii_lowercase())
-                    .or_insert_with(|| (name.to_string(), full.clone()));
-            }
             source_files.push(SourceFileEntry {
                 name: name.to_string(),
                 path: full,
@@ -266,23 +277,16 @@ pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
             .and_then(|n| n.to_str())
             .unwrap_or("untitled.md")
             .to_string();
-        let stem = md_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
         let content = fs::read_to_string(&md_path).unwrap_or_default();
-        let (linked_source, linked_source_path) = match source_by_stem.get(&stem) {
-            Some((src_name, src_path)) => (Some(src_name.clone()), Some(src_path.clone())),
-            None => (None, None),
-        };
         let full_path = md_path.to_string_lossy().to_string();
+        // Track A1: Never implicitly link a same-stem code file to a Markdown note.
+        // Source files remain listed in `source_files` for explicit user selection only.
         files.push(WorkspaceFile {
             id: full_path.clone(),
             name,
             path: full_path,
-            linked_source,
-            linked_source_path,
+            linked_source: None,
+            linked_source_path: None,
             word_count: count_words(&content),
         });
     }
@@ -295,17 +299,28 @@ pub fn scan_workspace_folder(root: &Path) -> Result<WorkspaceTree, String> {
     })
 }
 
-pub fn create_note_in_folder(folder: &Path, name: &str) -> Result<WorkspaceFile, String> {
+pub fn create_note_in_folder(folder: &Path, name: &str) -> Result<WorkspaceFile, IpcError> {
     if !folder.exists() || !folder.is_dir() {
-        return Err(format!("Folder does not exist: {}", folder.display()));
+        return Err(IpcError::new(
+            IpcErrorCode::NotFound,
+            format!("Folder does not exist: {}", folder.display()),
+            Some(folder),
+            None,
+        ));
     }
     let filename = sanitize_note_filename(name)?;
     let target = folder.join(&filename);
     if target.parent() != Some(folder) {
-        return Err("Invalid note path: must stay within workspace folder".to_string());
+        return Err(IpcError::invalid_input(
+            "Invalid note path: must stay within workspace folder",
+            Some(&target),
+        ));
     }
     if target.exists() {
-        return Err(format!("Note already exists: {filename}"));
+        return Err(IpcError::already_exists(
+            &target,
+            format!("Note already exists: {filename}"),
+        ));
     }
 
     let stem = target
@@ -313,8 +328,7 @@ pub fn create_note_in_folder(folder: &Path, name: &str) -> Result<WorkspaceFile,
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled");
     let initial_content = format!("# {stem}\n\n");
-    fs::write(&target, &initial_content)
-        .map_err(|e| format!("Failed to create note {}: {e}", target.display()))?;
+    atomic_write_bytes(&target, initial_content.as_bytes(), true)?;
 
     let full_path = target.to_string_lossy().to_string();
     Ok(WorkspaceFile {
@@ -327,36 +341,35 @@ pub fn create_note_in_folder(folder: &Path, name: &str) -> Result<WorkspaceFile,
     })
 }
 
-pub fn rename_or_delete_note_on_disk(
+pub fn rename_or_delete_note_on_disk_with_trash(
     path: &Path,
     action: &str,
     new_name: Option<&str>,
-) -> Result<Option<WorkspaceFile>, String> {
-    if path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err("Invalid note path: path traversal ('..') is not allowed".to_string());
-    }
+    trash_backend: &dyn TrashBackend,
+) -> Result<Option<WorkspaceFile>, IpcError> {
+    reject_parent_dir_traversal(path)?;
     if !path.exists() || !path.is_file() {
-        return Err(format!("File does not exist: {}", path.display()));
+        return Err(IpcError::not_found(path));
     }
 
     match action {
         "delete" => {
-            fs::remove_file(path)
-                .map_err(|e| format!("Failed to delete {}: {e}", path.display()))?;
+            trash_file_with_backend(path, trash_backend)?;
             Ok(None)
         }
         "rename" => {
-            let requested = new_name.ok_or_else(|| "New name is required for rename".to_string())?;
+            let requested = new_name
+                .ok_or_else(|| IpcError::invalid_input("New name is required for rename", None))?;
             let filename = sanitize_note_filename(requested)?;
             let parent = path
                 .parent()
-                .ok_or_else(|| "File has no parent directory".to_string())?;
+                .ok_or_else(|| IpcError::invalid_input("File has no parent directory", Some(path)))?;
             let next_path = parent.join(&filename);
             if next_path.parent() != Some(parent) {
-                return Err("Invalid note path: must stay within parent directory".to_string());
+                return Err(IpcError::invalid_input(
+                    "Invalid note path: must stay within parent directory",
+                    Some(&next_path),
+                ));
             }
             if next_path == path {
                 let content = fs::read_to_string(path).unwrap_or_default();
@@ -370,11 +383,19 @@ pub fn rename_or_delete_note_on_disk(
                     word_count: count_words(&content),
                 }));
             }
-            if next_path.exists() {
-                return Err(format!("Target note already exists: {filename}"));
+            let is_case_only_rename = cfg!(any(target_os = "windows", target_os = "macos"))
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|cur| cur.eq_ignore_ascii_case(&filename));
+            if next_path.exists() && !is_case_only_rename {
+                return Err(IpcError::already_exists(
+                    &next_path,
+                    format!("Target note already exists: {filename}"),
+                ));
             }
             fs::rename(path, &next_path)
-                .map_err(|e| format!("Failed to rename file: {e}"))?;
+                .map_err(|e| IpcError::from_io(e, "rename file", path))?;
             let content = fs::read_to_string(&next_path).unwrap_or_default();
             let full = next_path.to_string_lossy().to_string();
             Ok(Some(WorkspaceFile {
@@ -386,8 +407,19 @@ pub fn rename_or_delete_note_on_disk(
                 word_count: count_words(&content),
             }))
         }
-        other => Err(format!("Unsupported note action: {other}")),
+        other => Err(IpcError::invalid_input(
+            format!("Unsupported note action: {other}"),
+            Some(path),
+        )),
     }
+}
+
+pub fn rename_or_delete_note_on_disk(
+    path: &Path,
+    action: &str,
+    new_name: Option<&str>,
+) -> Result<Option<WorkspaceFile>, IpcError> {
+    rename_or_delete_note_on_disk_with_trash(path, action, new_name, &OsTrashBackend)
 }
 
 pub fn append_history_snapshot(
@@ -416,7 +448,7 @@ pub fn append_history_snapshot(
 
     let json = serde_json::to_string_pretty(&entries)
         .map_err(|e| format!("Failed to serialize history.json: {e}"))?;
-    fs::write(&history_path, json)
+    atomic_write_bytes(&history_path, json.as_bytes(), false)
         .map_err(|e| format!("Failed to write history.json: {e}"))
 }
 
@@ -447,7 +479,7 @@ pub fn save_config_to_path(path: &Path, config: &ConversionConfig) -> Result<(),
     let clean = config.clone().sanitized();
     let json = serde_json::to_string_pretty(&clean)
         .map_err(|e| format!("Failed to serialize config JSON: {e}"))?;
-    fs::write(path, json)
+    atomic_write_bytes(path, json.as_bytes(), false)
         .map_err(|e| format!("Failed to write config file {}: {e}", path.display()))
 }
 
@@ -510,40 +542,85 @@ pub fn save_config(
 }
 
 #[tauri::command]
-pub fn open_workspace_folder(path: String) -> Result<WorkspaceTree, String> {
-    scan_workspace_folder(Path::new(&path))
+pub fn open_workspace_folder(
+    lock_state: State<'_, WorkspaceLockState>,
+    path: String,
+) -> Result<WorkspaceTree, IpcError> {
+    let root = Path::new(&path);
+    lock_state.acquire(root)?;
+    match scan_workspace_folder(root) {
+        Ok(tree) => Ok(tree),
+        Err(err) => {
+            lock_state.release();
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
-pub fn read_file(path: String) -> Result<FilePayload, String> {
-    let p = Path::new(&path);
-    let content = fs::read_to_string(p)
-        .map_err(|e| format!("Failed to read file {}: {e}", p.display()))?;
+pub fn read_file(path: String) -> Result<FilePayload, IpcError> {
+    let snapshot = read_file_with_revision(Path::new(&path))?;
     Ok(FilePayload {
         path,
-        word_count: count_words(&content),
-        content,
+        content: snapshot.content,
+        word_count: snapshot.word_count,
+        revision: snapshot.revision,
+        line_ending: snapshot.line_ending,
     })
 }
 
 #[tauri::command]
-pub fn write_file(path: String, content: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    fs::write(p, content).map_err(|e| format!("Failed to write file {}: {e}", p.display()))
+pub fn write_file(
+    locks: State<'_, PathLockRegistry>,
+    watcher: State<'_, WatcherState>,
+    path: String,
+    content: String,
+    expected_revision: Option<String>,
+) -> Result<WriteFileResult, IpcError> {
+    let target = Path::new(&path);
+    write_file_checked_with_hook(
+        &locks,
+        target,
+        &content,
+        expected_revision.as_deref(),
+        None,
+        |new_rev| {
+            watcher.record_self_write(target, new_rev);
+        },
+    )
 }
 
 #[tauri::command]
-pub fn create_note(folder_path: String, name: String) -> Result<WorkspaceFile, String> {
+pub fn save_note_copy(
+    locks: State<'_, PathLockRegistry>,
+    original_path: String,
+    content: String,
+) -> Result<WorkspaceFile, IpcError> {
+    save_note_copy_on_disk(&locks, Path::new(&original_path), &content)
+}
+
+#[tauri::command]
+pub fn create_note(folder_path: String, name: String) -> Result<WorkspaceFile, IpcError> {
     create_note_in_folder(Path::new(&folder_path), &name)
 }
 
 #[tauri::command]
 pub fn rename_or_delete_note(
+    app: AppHandle,
+    watcher: State<'_, WatcherState>,
     path: String,
     action: String,
     new_name: Option<String>,
-) -> Result<Option<WorkspaceFile>, String> {
-    rename_or_delete_note_on_disk(Path::new(&path), &action, new_name.as_deref())
+) -> Result<Option<WorkspaceFile>, IpcError> {
+    let p = Path::new(&path);
+    let suspended_note = watcher.suspend_note_if_matches(p);
+    let result = rename_or_delete_note_on_disk(p, &action, new_name.as_deref());
+    if result.is_err() {
+        if let Some(prev_path) = suspended_note {
+            let _ = watcher.watch_note(app, prev_path);
+        }
+    }
+    result
 }
 
 #[tauri::command]
@@ -572,6 +649,21 @@ pub fn watch_source_file(
 #[tauri::command]
 pub fn stop_watching(state: State<'_, WatcherState>) -> Result<(), String> {
     state.stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn watch_note_file(
+    app: AppHandle,
+    state: State<'_, WatcherState>,
+    path: String,
+) -> Result<(), IpcError> {
+    state.watch_note(app, PathBuf::from(path))
+}
+
+#[tauri::command]
+pub fn stop_watching_note(state: State<'_, WatcherState>) -> Result<(), IpcError> {
+    state.stop_note();
     Ok(())
 }
 
