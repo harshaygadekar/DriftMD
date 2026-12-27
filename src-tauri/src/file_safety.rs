@@ -787,8 +787,96 @@ pub struct WorkspaceLockState {
     held: Mutex<Option<HeldWorkspaceLock>>,
 }
 
+fn try_acquire_folder_lock(canonical_root: &Path) -> Result<Option<HeldWorkspaceLock>, IpcError> {
+    let drift_dir = canonical_root.join(".driftmd");
+    if let Err(e) = fs::create_dir_all(&drift_dir) {
+        if matches!(
+            e.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ) {
+            return Ok(None);
+        }
+        return Err(IpcError::from_io(e, "create .driftmd directory", &drift_dir));
+    }
+
+    let lock_path = drift_dir.join("workspace.lock");
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+    {
+        Ok(f) => f,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(IpcError::from_io(e, "open workspace lock", &lock_path)),
+    };
+
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.set_len(0);
+            let _ = file.seek(SeekFrom::Start(0));
+            let _ = writeln!(file, "pid={}", std::process::id());
+            let _ = file.flush();
+            Ok(Some(HeldWorkspaceLock {
+                canonical_root: canonical_root.to_path_buf(),
+                _file: file,
+            }))
+        }
+        Err(TryLockError::WouldBlock) => {
+            let mut holder_info = String::new();
+            let _ = file.seek(SeekFrom::Start(0));
+            let _ = file.read_to_string(&mut holder_info);
+            let detail = holder_info.trim();
+            let message = if detail.is_empty() {
+                format!(
+                    "This folder is already open in another DriftMD window: {}",
+                    canonical_root.display()
+                )
+            } else {
+                format!(
+                    "This folder is already open in another DriftMD window ({detail}): {}",
+                    canonical_root.display()
+                )
+            };
+            Err(IpcError::new(
+                IpcErrorCode::WorkspaceLocked,
+                message,
+                Some(canonical_root),
+                if detail.is_empty() {
+                    None
+                } else {
+                    Some(detail.to_string())
+                },
+            ))
+        }
+        Err(TryLockError::Error(e))
+            if matches!(
+                e.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(TryLockError::Error(e)) => Err(IpcError::from_io(e, "lock workspace", &lock_path)),
+    }
+}
+
 impl WorkspaceLockState {
-    pub fn acquire(&self, root: &Path) -> Result<WorkspaceLockOutcome, IpcError> {
+    /// Transactionally acquires the lock for `root` and runs `op`.
+    /// Only replaces any previously held lock if BOTH lock acquisition and `op` succeed;
+    /// on failure, the previous workspace lock remains intact.
+    pub fn acquire_then<T, F>(&self, root: &Path, op: F) -> Result<(WorkspaceLockOutcome, T), IpcError>
+    where
+        F: FnOnce() -> Result<T, IpcError>,
+    {
         if !root.exists() || !root.is_dir() {
             return Err(IpcError::new(
                 IpcErrorCode::NotFound,
@@ -805,97 +893,30 @@ impl WorkspaceLockState {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         // Re-opening the same folder in the same process reuses our existing lock.
-        if let Some(ref existing) = *guard {
-            if existing.canonical_root == canonical_root {
-                return Ok(WorkspaceLockOutcome::Acquired);
-            }
-        }
-
-        // Release any previously held lock for a different workspace before acquiring the new one.
-        let _ = guard.take();
-
-        let drift_dir = canonical_root.join(".driftmd");
-        if let Err(e) = fs::create_dir_all(&drift_dir) {
-            if matches!(
-                e.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-            ) {
-                return Ok(WorkspaceLockOutcome::Unavailable);
-            }
-            return Err(IpcError::from_io(e, "create .driftmd directory", &drift_dir));
-        }
-
-        let lock_path = drift_dir.join("workspace.lock");
-        let mut file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)
+        if guard
+            .as_ref()
+            .is_some_and(|existing| existing.canonical_root == canonical_root)
         {
-            Ok(f) => f,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-                ) =>
-            {
-                return Ok(WorkspaceLockOutcome::Unavailable);
-            }
-            Err(e) => return Err(IpcError::from_io(e, "open workspace lock", &lock_path)),
-        };
-
-        match file.try_lock() {
-            Ok(()) => {
-                let _ = file.set_len(0);
-                let _ = file.seek(SeekFrom::Start(0));
-                let _ = writeln!(file, "pid={}", std::process::id());
-                let _ = file.flush();
-                *guard = Some(HeldWorkspaceLock {
-                    canonical_root,
-                    _file: file,
-                });
-                Ok(WorkspaceLockOutcome::Acquired)
-            }
-            Err(TryLockError::WouldBlock) => {
-                let mut holder_info = String::new();
-                let _ = file.seek(SeekFrom::Start(0));
-                let _ = file.read_to_string(&mut holder_info);
-                let detail = holder_info.trim();
-                let message = if detail.is_empty() {
-                    format!(
-                        "This folder is already open in another DriftMD window: {}",
-                        canonical_root.display()
-                    )
-                } else {
-                    format!(
-                        "This folder is already open in another DriftMD window ({detail}): {}",
-                        canonical_root.display()
-                    )
-                };
-                Err(IpcError::new(
-                    IpcErrorCode::WorkspaceLocked,
-                    message,
-                    Some(&canonical_root),
-                    if detail.is_empty() {
-                        None
-                    } else {
-                        Some(detail.to_string())
-                    },
-                ))
-            }
-            Err(TryLockError::Error(e))
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
-                ) =>
-            {
-                Ok(WorkspaceLockOutcome::Unavailable)
-            }
-            Err(TryLockError::Error(e)) => {
-                Err(IpcError::from_io(e, "lock workspace", &lock_path))
-            }
+            let value = op()?;
+            return Ok((WorkspaceLockOutcome::Acquired, value));
         }
+
+        // Acquire the candidate lock FIRST without releasing the currently held workspace lock.
+        let new_lock = try_acquire_folder_lock(&canonical_root)?;
+        let value = op()?;
+
+        // Commit: replace previous lock only after both lock acquisition and `op` succeed.
+        let outcome = if new_lock.is_some() {
+            WorkspaceLockOutcome::Acquired
+        } else {
+            WorkspaceLockOutcome::Unavailable
+        };
+        *guard = new_lock;
+        Ok((outcome, value))
+    }
+
+    pub fn acquire(&self, root: &Path) -> Result<WorkspaceLockOutcome, IpcError> {
+        self.acquire_then(root, || Ok(())).map(|(outcome, ())| outcome)
     }
 
     pub fn release(&self) {

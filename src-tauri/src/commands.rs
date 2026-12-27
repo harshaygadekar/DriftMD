@@ -547,14 +547,9 @@ pub fn open_workspace_folder(
     path: String,
 ) -> Result<WorkspaceTree, IpcError> {
     let root = Path::new(&path);
-    lock_state.acquire(root)?;
-    match scan_workspace_folder(root) {
-        Ok(tree) => Ok(tree),
-        Err(err) => {
-            lock_state.release();
-            Err(err)
-        }
-    }
+    lock_state
+        .acquire_then(root, || scan_workspace_folder(root))
+        .map(|(_, tree)| tree)
 }
 
 #[tauri::command]

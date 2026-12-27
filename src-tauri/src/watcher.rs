@@ -90,7 +90,21 @@ fn filename_matches(candidate: &Path, target_name: &str) -> bool {
     }
 }
 
-/// Inspects a watched note on disk, retrying briefly on transient Windows sharing violations.
+fn is_transient_read_lock(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33) do not map to PermissionDenied.
+        if matches!(err.raw_os_error(), Some(32 | 33)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspects a watched note on disk, retrying briefly on transient Windows sharing/lock violations.
 pub fn inspect_note_on_disk(note_path: &Path) -> NoteFileChangedEvent {
     let path_str = note_path.to_string_lossy().to_string();
     let retry_delays_ms = [20u64, 40, 80];
@@ -135,10 +149,7 @@ pub fn inspect_note_on_disk(note_path: &Path) -> NoteFileChangedEvent {
                     error: None,
                 };
             }
-            Err(e)
-                if e.kind() == io::ErrorKind::PermissionDenied
-                    && attempt < retry_delays_ms.len() =>
-            {
+            Err(e) if is_transient_read_lock(&e) && attempt < retry_delays_ms.len() => {
                 thread::sleep(Duration::from_millis(retry_delays_ms[attempt]));
                 continue;
             }

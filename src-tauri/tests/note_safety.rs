@@ -715,6 +715,67 @@ fn a5_workspace_lock_blocks_second_holder_and_releases_on_switch_or_drop() {
 }
 
 #[test]
+fn a5_failed_workspace_switch_retains_existing_folder_lock() {
+    let dir_a = make_temp_dir("a5-retain-a");
+    let dir_b = make_temp_dir("a5-retain-b");
+    let dir_c = make_temp_dir("a5-retain-c");
+    let missing_dir = dir_a.join("does-not-exist");
+
+    let holder_1 = WorkspaceLockState::default();
+    let holder_2 = WorkspaceLockState::default();
+    let holder_3 = WorkspaceLockState::default();
+
+    // Holder 1 owns dir_a; Holder 2 owns dir_b.
+    assert_eq!(holder_1.acquire(&dir_a).unwrap(), WorkspaceLockOutcome::Acquired);
+    assert_eq!(holder_2.acquire(&dir_b).unwrap(), WorkspaceLockOutcome::Acquired);
+
+    // Holder 1 fails to switch to locked dir_b -> MUST retain dir_a lock.
+    let err_locked = holder_1.acquire(&dir_b).expect_err("dir_b is locked by holder_2");
+    assert_eq!(err_locked.code, IpcErrorCode::WorkspaceLocked);
+    assert_eq!(
+        holder_3.acquire(&dir_a).expect_err("holder_1 must still hold dir_a").code,
+        IpcErrorCode::WorkspaceLocked
+    );
+
+    // Holder 1 fails to switch to missing folder -> MUST retain dir_a lock.
+    let err_missing = holder_1.acquire(&missing_dir).expect_err("missing folder");
+    assert_eq!(err_missing.code, IpcErrorCode::NotFound);
+    assert_eq!(
+        holder_3.acquire(&dir_a).expect_err("holder_1 must still hold dir_a").code,
+        IpcErrorCode::WorkspaceLocked
+    );
+
+    // Holder 1 fails inside transactional op on dir_c -> MUST retain dir_a lock AND release dir_c.
+    let err_scan = holder_1
+        .acquire_then(&dir_c, || -> Result<(), IpcError> {
+            Err(IpcError::new(
+                IpcErrorCode::IoError,
+                "simulated scan failure",
+                Some(&dir_c),
+                None,
+            ))
+        })
+        .expect_err("simulated scan failure");
+    assert_eq!(err_scan.code, IpcErrorCode::IoError);
+    assert_eq!(
+        holder_3.acquire(&dir_a).expect_err("holder_1 must still hold dir_a").code,
+        IpcErrorCode::WorkspaceLocked
+    );
+    assert_eq!(
+        holder_3.acquire(&dir_c).unwrap(),
+        WorkspaceLockOutcome::Acquired,
+        "failed candidate dir_c must not remain locked"
+    );
+
+    holder_1.release();
+    holder_2.release();
+    holder_3.release();
+    let _ = fs::remove_dir_all(&dir_a);
+    let _ = fs::remove_dir_all(&dir_b);
+    let _ = fs::remove_dir_all(&dir_c);
+}
+
+#[test]
 fn a5_competing_concurrent_writers_cannot_clobber_each_other() {
     let dir = make_temp_dir("a5-concurrent");
     let note = dir.join("shared.md");
