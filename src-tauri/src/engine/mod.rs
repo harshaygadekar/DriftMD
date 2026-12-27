@@ -55,8 +55,11 @@ pub fn convert_block(req: &ConvertBlockRequest) -> ConvertBlockResponse {
     }
 
     // Step 3: Code block classifier & inline code auto-wrapping.
-    let (code_processed, detected_language, code_rules) =
-        code_detect::apply_code_detection(&working, req.language_hint.as_deref());
+    let (code_processed, detected_language, code_rules) = code_detect::apply_code_detection(
+        &working,
+        req.language_hint.as_deref(),
+        req.config.strip_code_comments,
+    );
     working = code_processed;
     for r in code_rules {
         push_unique(&mut rules_applied, &r);

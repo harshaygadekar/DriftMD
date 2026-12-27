@@ -300,6 +300,195 @@ fn active_raw_block_converts_cleanly_and_is_idempotent() {
     assert!(!second.changed);
 }
 
+#[test]
+fn code_detect_positive_cases_a_b_c_d_with_and_without_hint() {
+    warm_up();
+    let cfg = ConversionConfig::default();
+
+    let case_a = concat!(
+        "2. validate -> check user input before saving\n",
+        "methods: Regex + .test(), .match(), .trim()\n",
+        "/*\n",
+        "  emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "  return emailPattern.test(rawEmail.trim())\n",
+        "*/"
+    );
+    let expected_a_and_d = concat!(
+        "2. **validate** — check user input before saving\n",
+        "**Methods:** `Regex` + `.test()`, `.match()`, `.trim()`\n\n",
+        "```js\n",
+        "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "return emailPattern.test(rawEmail.trim())\n",
+        "```"
+    );
+
+    let case_b = concat!(
+        "/*\n",
+        "  emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "  return emailPattern.test(rawEmail.trim())\n",
+        "*/"
+    );
+    let expected_b = concat!(
+        "```js\n",
+        "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "return emailPattern.test(rawEmail.trim())\n",
+        "```"
+    );
+
+    let case_c = "3. validating user input\nwhy /* email  = console.log(h+h) */";
+    let expected_c = concat!(
+        "3. validating user input\n",
+        "why\n\n",
+        "```js\n",
+        "email  = console.log(h+h)\n",
+        "```"
+    );
+
+    let case_d = concat!(
+        "2. validate -> check user input before saving\n",
+        "methods: Regex + .test(), .match(), .trim()\n",
+        "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "return emailPattern.test(rawEmail.trim())"
+    );
+
+    for hint in [None, Some("js")] {
+        for (label, raw, expected) in [
+            ("Case A", case_a, expected_a_and_d),
+            ("Case B", case_b, expected_b),
+            ("Case C", case_c, expected_c),
+            ("Case D", case_d, expected_a_and_d),
+        ] {
+            let first = convert_block(&make_req(raw, hint, cfg.clone()));
+            assert!(first.changed, "{label} ({hint:?}) should change");
+            assert_eq!(first.markdown, expected, "{label} ({hint:?}) mismatch");
+            assert_eq!(
+                first.detected_language.as_deref(),
+                Some("js"),
+                "{label} ({hint:?}) should infer js"
+            );
+            assert!(
+                first.duration_ms < 10.0,
+                "{label} ({hint:?}) exceeded 10ms: {}ms",
+                first.duration_ms
+            );
+
+            let second = convert_block(&make_req(&first.markdown, hint, cfg.clone()));
+            assert_eq!(second.markdown, first.markdown, "{label} ({hint:?}) not idempotent");
+            assert!(!second.changed, "{label} ({hint:?}) mutated on second pass");
+        }
+    }
+}
+
+#[test]
+fn code_detect_positive_dotted_assignments_nested_calls_and_js_inference() {
+    warm_up();
+    let cfg = ConversionConfig::default();
+
+    // Standalone single-line block comment containing a dotted-call assignment.
+    let single_comment = "/* email  = console.log(h+h) */";
+    let res = convert_block(&make_req(single_comment, None, cfg.clone()));
+    assert_eq!(res.markdown, "```js\nemail  = console.log(h+h)\n```");
+    assert_eq!(res.detected_language.as_deref(), Some("js"));
+    assert!(!convert_block(&make_req(&res.markdown, None, cfg.clone())).changed);
+
+    // Regex assignment + nested-paren standalone call (no `return`) stay together in one js fence.
+    let nested_pair = concat!(
+        "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "emailPattern.test(rawEmail.trim())"
+    );
+    let res2 = convert_block(&make_req(nested_pair, None, cfg.clone()));
+    assert_eq!(
+        res2.markdown,
+        concat!(
+            "```js\n",
+            "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+            "emailPattern.test(rawEmail.trim())\n",
+            "```"
+        )
+    );
+    assert_eq!(res2.detected_language.as_deref(), Some("js"));
+
+    // Standalone regex assignment and console.warn(nested()) infer `js` even with language_hint: None.
+    let regex_only = "emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/";
+    let res3 = convert_block(&make_req(regex_only, None, cfg.clone()));
+    assert_eq!(res3.markdown, format!("```js\n{regex_only}\n```"));
+    assert_eq!(res3.detected_language.as_deref(), Some("js"));
+
+    let console_nested = "console.warn(str.trim())";
+    let res4 = convert_block(&make_req(console_nested, None, cfg.clone()));
+    assert_eq!(res4.markdown, "```js\nconsole.warn(str.trim())\n```");
+    assert_eq!(res4.detected_language.as_deref(), Some("js"));
+
+    // `new` and `await` assignments classify as code lines.
+    let new_and_await = "re = new RegExp(\"^a$\")\nres = await fetch(url)";
+    let res5 = convert_block(&make_req(new_and_await, None, cfg));
+    assert!(res5.markdown.starts_with("```js\n"));
+    assert!(res5.markdown.contains("re = new RegExp(\"^a$\")\nres = await fetch(url)"));
+}
+
+#[test]
+fn code_detect_negative_preserves_inline_prose_comments_and_disabled_strip() {
+    warm_up();
+    let cfg = ConversionConfig::default();
+
+    // Non-code inline prose comment must NOT be stripped, split, or wrapped as regex/code.
+    let prose_comment = "why /* remember to validate later */";
+    let res = convert_block(&make_req(prose_comment, None, cfg.clone()));
+    assert!(!res.changed, "got: {}", res.markdown);
+    assert_eq!(res.markdown, prose_comment);
+
+    // Inline `/* */` mention must NOT be backtick-wrapped as a regex literal.
+    let mention = "# Single Heading\n\nAuto-strip /* */ comments only when block-wrapped.";
+    let res2 = convert_block(&make_req(mention, None, cfg.clone()));
+    assert!(!res2.changed, "got: {}", res2.markdown);
+    assert_eq!(res2.markdown, mention);
+    assert!(!res2.markdown.contains("`/* */`"));
+
+    // Plain English `=` prose and trailing parenthetical prose must NOT be fenced.
+    let prose_eq = "speed = distance over time\nnote = important";
+    let res3 = convert_block(&make_req(prose_eq, None, cfg.clone()));
+    assert!(!res3.changed, "got: {}", res3.markdown);
+    assert_eq!(res3.markdown, prose_eq);
+
+    let trailing_paren = "fn() and something (else)";
+    let res4 = convert_block(&make_req(trailing_paren, None, cfg));
+    assert!(!res4.markdown.contains("```"), "got: {}", res4.markdown);
+
+    // When `strip_code_comments` is disabled, Cases A, B, and C keep `/* ... */` intact
+    // with zero orphaned delimiters or backticks injected inside comments.
+    let mut keep_comments = ConversionConfig::default();
+    keep_comments.strip_code_comments = false;
+
+    let case_a = concat!(
+        "2. validate -> check user input before saving\n",
+        "methods: Regex + .test(), .match(), .trim()\n",
+        "/*\n",
+        "  emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "  return emailPattern.test(rawEmail.trim())\n",
+        "*/"
+    );
+    let kept_a = convert_block(&make_req(case_a, Some("js"), keep_comments.clone()));
+    assert!(!kept_a.markdown.contains("```"), "got: {}", kept_a.markdown);
+    assert!(kept_a.markdown.contains(
+        "/*\n  emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n  return emailPattern.test(rawEmail.trim())\n*/"
+    ));
+
+    let case_b = concat!(
+        "/*\n",
+        "  emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/\n",
+        "  return emailPattern.test(rawEmail.trim())\n",
+        "*/"
+    );
+    let kept_b = convert_block(&make_req(case_b, Some("js"), keep_comments.clone()));
+    assert!(!kept_b.changed, "got: {}", kept_b.markdown);
+    assert_eq!(kept_b.markdown, case_b);
+
+    let case_c = "3. validating user input\nwhy /* email  = console.log(h+h) */";
+    let kept_c = convert_block(&make_req(case_c, Some("js"), keep_comments));
+    assert!(!kept_c.changed, "got: {}", kept_c.markdown);
+    assert_eq!(kept_c.markdown, case_c);
+}
+
 // ---------------------------------------------------------------------------
 // 5. Shared IPC Serde Contract & Config Persistence Tests
 // ---------------------------------------------------------------------------
