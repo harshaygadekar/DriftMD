@@ -60,6 +60,7 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const newInputRef = useRef<HTMLInputElement | null>(null);
@@ -168,21 +169,30 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
   };
 
   const confirmDelete = async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || isDeleting) return;
     const targetId = pendingDelete.id;
-    setPendingDelete(null);
-    await deleteNote(targetId);
+    setIsDeleting(true);
+    try {
+      await deleteNote(targetId);
+    } finally {
+      setIsDeleting(false);
+      setPendingDelete(null);
+    }
   };
 
   const footerStatusText = watchedSourceName
     ? `Watching ${watchedSourceName}`
     : isDemoWorkspace
       ? 'Demo workspace'
-      : saveStatus === 'saving'
-        ? 'Saving…'
-        : saveStatus === 'unsaved'
-          ? 'Unsaved edits'
-          : 'Saved locally';
+      : saveStatus === 'conflict'
+        ? 'Conflict · Save paused'
+        : saveStatus === 'error'
+          ? 'Save failed · Unsaved'
+          : saveStatus === 'saving'
+            ? 'Saving…'
+            : saveStatus === 'unsaved'
+              ? 'Unsaved edits'
+              : 'Saved locally';
 
   return (
     <>
@@ -648,42 +658,49 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
         />
       ) : null}
 
-      {/* Calm confirmation dialog before deleting a note */}
+      {/* Calm confirmation dialog before moving a note to OS Trash */}
       <Dialog
         isOpen={pendingDelete !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
+          if (!open && !isDeleting) setPendingDelete(null);
         }}
-        width={380}
+        width={400}
         padding={0}
         purpose="info"
       >
         <Layout
           header={
-            <DialogHeader
-              title="Delete note"
-              hasDivider
-              onOpenChange={(open) => {
-                if (!open) setPendingDelete(null);
-              }}
-            />
+            <Stack paddingInline={5} paddingBlockStart={4} paddingBlockEnd={1} width="100%">
+              <DialogHeader
+                title="Delete note"
+                hasDivider
+                onOpenChange={(open) => {
+                  if (!open && !isDeleting) setPendingDelete(null);
+                }}
+              />
+            </Stack>
           }
           content={
-            <LayoutContent padding={4}>
-              <p
-                style={{
-                  margin: 0,
-                  fontSize: 13.5,
-                  lineHeight: 1.5,
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                Delete{' '}
-                <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                  {pendingDelete?.name ?? 'this note'}
-                </strong>
-                ? This removes the note from your workspace.
-              </p>
+            <LayoutContent padding={5}>
+              <Text type="supporting" color="secondary">
+                {isDemoWorkspace ? (
+                  <>
+                    Remove{' '}
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                      {pendingDelete?.name ?? 'this note'}
+                    </strong>{' '}
+                    from this demo workspace? Demo notes are temporary and are not moved to system Trash.
+                  </>
+                ) : (
+                  <>
+                    Move{' '}
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                      {pendingDelete?.name ?? 'this note'}
+                    </strong>{' '}
+                    to Trash? You can restore it from your system Trash or Recycle Bin.
+                  </>
+                )}
+              </Text>
             </LayoutContent>
           }
           footer={
@@ -693,12 +710,14 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
                   label="Cancel"
                   variant="secondary"
                   size="sm"
+                  isDisabled={isDeleting}
                   onClick={() => setPendingDelete(null)}
                 />
                 <Button
                   label="Delete"
                   variant="destructive"
                   size="sm"
+                  isLoading={isDeleting}
                   onClick={() => void confirmDelete()}
                 />
               </Stack>

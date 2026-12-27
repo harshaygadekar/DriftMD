@@ -4,10 +4,14 @@ import type {
   ConvertBlockResponse,
   EngineMode,
   HistorySnapshot,
+  IpcError,
+  LineEnding,
+  NoteFileChangedEvent,
   SourceFileEntry,
   SourceFileUpdatedEvent,
   WorkspaceFile,
   WorkspaceTree,
+  WriteFileResult,
 } from '../../src/types/ipc';
 
 export type {
@@ -15,10 +19,14 @@ export type {
   ConvertBlockResponse,
   EngineMode,
   HistorySnapshot,
+  IpcError,
+  LineEnding,
+  NoteFileChangedEvent,
   SourceFileEntry,
   SourceFileUpdatedEvent,
   WorkspaceFile,
   WorkspaceTree,
+  WriteFileResult,
 };
 
 export interface RecordedTauriCall {
@@ -43,8 +51,8 @@ export interface TauriMockOptions {
   suggestHeading?: boolean;
   /** Artificial latency (ms) applied to IPC calls (global number or per-command map). */
   commandDelayMs?: number | Record<string, number>;
-  /** Inject rejections for specific IPC command names (command -> error message). */
-  failCommands?: Record<string, string>;
+  /** Inject rejections for specific IPC command names (command -> error message or structured IpcError). */
+  failCommands?: Record<string, string | IpcError>;
   /** Initial maximized window state (default `false`). */
   isMaximized?: boolean;
 }
@@ -58,9 +66,10 @@ interface InternalMockState {
   ollamaOnline: boolean;
   suggestHeading?: boolean;
   commandDelayMs: number | Record<string, number>;
-  failCommands: Record<string, string>;
+  failCommands: Record<string, string | IpcError>;
   isMaximized: boolean;
   watching: { sourcePath: string; targetMdPath: string } | null;
+  watchingNote: string | null;
   history: Array<{ workspaceRoot: string; snapshot: HistorySnapshot }>;
 }
 
@@ -71,7 +80,10 @@ interface MockBridge {
   getFiles: () => Record<string, string>;
   getHistory: () => Array<{ workspaceRoot: string; snapshot: HistorySnapshot }>;
   setOllamaOnline: (online: boolean) => void;
-  setFailCommand: (cmd: string, message: string | null) => void;
+  setFailCommand: (cmd: string, error: string | IpcError | null) => void;
+  writeExternalFile: (filePath: string, content: string, emitWatcher?: boolean) => string;
+  deleteExternalFile: (filePath: string, emitWatcher?: boolean) => void;
+  renameReplaceExternalFile: (filePath: string, content: string, emitWatcher?: boolean) => string;
 }
 
 declare global {
@@ -214,9 +226,13 @@ function normalizeSeededFiles(
 
 function normalizeSeededLinks(
   workspaceRoot: string,
+  hasCustomFiles: boolean,
   linksOverride?: Record<string, string>,
 ): Record<string, string> {
   if (!linksOverride) {
+    // Only seed the default demo link when using DEFAULT_MOCK_FILES; custom test workspaces
+    // must NOT implicitly link same-stem files unless explicitly requested.
+    if (hasCustomFiles) return {};
     return {
       [`${workspaceRoot}/patterns.md`]: `${workspaceRoot}/patterns.js`,
     };
@@ -235,7 +251,7 @@ function normalizeSeededLinks(
  * Installs a full mock Tauri v2 runtime (`window.__TAURI_INTERNALS__` and
  * `window.__TAURI_EVENT_PLUGIN_INTERNALS__`) before page scripts execute.
  *
- * Covers all 13 DriftMD Rust IPC commands plus `plugin:dialog|open`,
+ * Covers all DriftMD Rust IPC commands plus `plugin:dialog|open`,
  * `plugin:event|listen`, `plugin:event|unlisten`, and `plugin:window|*`.
  */
 export async function installTauriMock(
@@ -252,13 +268,14 @@ export async function installTauriMock(
     pickedFolderPath:
       options.pickedFolderPath === undefined ? workspaceRoot : options.pickedFolderPath,
     files: normalizeSeededFiles(workspaceRoot, options.files),
-    links: normalizeSeededLinks(workspaceRoot, options.links),
+    links: normalizeSeededLinks(workspaceRoot, Boolean(options.files), options.links),
     suggestHeading: options.suggestHeading,
     ollamaOnline: options.ollamaOnline ?? false,
     commandDelayMs: options.commandDelayMs ?? 0,
     failCommands: { ...(options.failCommands ?? {}) },
     isMaximized: options.isMaximized ?? false,
     watching: null,
+    watchingNote: null,
     history: [],
   };
 
@@ -289,6 +306,7 @@ export async function installTauriMock(
       failCommands: { ...initialState.failCommands },
       isMaximized: initialState.isMaximized,
       watching: initialState.watching,
+      watchingNote: initialState.watchingNote,
       history: [] as Array<{ workspaceRoot: string; snapshot: HistorySnapshot }>,
     };
 
@@ -296,6 +314,39 @@ export async function installTauriMock(
     const callbacks = new Map<number, { fn: (response: unknown) => void; once: boolean }>();
     const listeners = new Map<string, number[]>();
     let nextCallbackId = 1;
+
+    const detectLineEnding = (text: string): LineEnding => {
+      let crlf = 0;
+      let lf = 0;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === '\r' && text[i + 1] === '\n') {
+          crlf += 1;
+          i += 1;
+        } else if (text[i] === '\n') {
+          lf += 1;
+        }
+      }
+      if (crlf > 0 && lf > 0) return 'mixed';
+      if (crlf > 0) return 'crlf';
+      return 'lf';
+    };
+
+    const revisionOf = (text: string): string => {
+      // Deterministic content hash (exact bytes including CRLF vs LF) formatted like sha256:<hex>.
+      let h1 = 0xcbf29ce484222325n;
+      let h2 = 0x84222325cbf29ce4n;
+      const prime = 0x100000001b3n;
+      const mask = 0xffffffffffffffffn;
+      for (let i = 0; i < text.length; i++) {
+        const ch = BigInt(text.charCodeAt(i));
+        h1 = ((h1 ^ ch) * prime) & mask;
+        h2 = ((h2 ^ (ch + BigInt(i + 1))) * prime) & mask;
+      }
+      return `sha256:${h1.toString(16).padStart(16, '0')}${h2.toString(16).padStart(16, '0')}${text.length.toString(16).padStart(32, '0')}`;
+    };
+
+    const resolveMockPath = (filePath: string): string =>
+      filePath.startsWith('/') ? filePath : `${state.workspaceRoot}/${filePath}`;
 
     const baseName = (filePath: string): string => {
       const cleaned = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -724,7 +775,10 @@ export async function installTauriMock(
 
       const injectedError = state.failCommands[cmd];
       if (injectedError) {
-        // Rust write_file returns Result<(), String>, not a JavaScript Error.
+        if (typeof injectedError === 'object') {
+          throw injectedError;
+        }
+        // Rust commands return Result<_, IpcError | String>, not a JS Error.
         if (cmd === 'write_file') throw injectedError;
         throw new Error(injectedError);
       }
@@ -780,20 +834,106 @@ export async function installTauriMock(
         case 'read_file': {
           const path = String(args?.path ?? '');
           if (!(path in state.files)) {
-            throw new Error(`Mock file not found: ${path}`);
+            throw {
+              code: 'not_found',
+              message: `File not found: ${path}`,
+              path,
+            } satisfies IpcError;
           }
           const content = state.files[path];
           return {
             path,
             content,
             wordCount: countWords(content),
+            revision: revisionOf(content),
+            lineEnding: detectLineEnding(content),
           };
         }
 
         case 'write_file': {
           const path = String(args?.path ?? '');
           const content = String(args?.content ?? '');
+          const expectedRevision =
+            args && 'expectedRevision' in args
+              ? (args.expectedRevision as string | null)
+              : undefined;
+
+          if (expectedRevision !== undefined) {
+            const exists = path in state.files;
+            if (expectedRevision === null) {
+              if (exists) {
+                const diskContent = state.files[path];
+                return {
+                  status: 'conflict',
+                  reason: 'modified',
+                  diskRevision: revisionOf(diskContent),
+                  diskContent,
+                  diskLineEnding: detectLineEnding(diskContent),
+                } satisfies WriteFileResult;
+              }
+            } else {
+              if (!exists) {
+                return {
+                  status: 'conflict',
+                  reason: 'deleted',
+                  diskRevision: null,
+                  diskContent: null,
+                  diskLineEnding: null,
+                } satisfies WriteFileResult;
+              }
+              const diskContent = state.files[path];
+              const diskRevision = revisionOf(diskContent);
+              if (diskRevision !== expectedRevision) {
+                return {
+                  status: 'conflict',
+                  reason: 'modified',
+                  diskRevision,
+                  diskContent,
+                  diskLineEnding: detectLineEnding(diskContent),
+                } satisfies WriteFileResult;
+              }
+            }
+          }
+
           state.files[path] = content;
+          return {
+            status: 'saved',
+            revision: revisionOf(content),
+            wordCount: countWords(content),
+            lineEnding: detectLineEnding(content),
+          } satisfies WriteFileResult;
+        }
+
+        case 'save_note_copy': {
+          const originalPath = String(args?.originalPath ?? '');
+          const content = String(args?.content ?? '');
+          const parent = dirName(originalPath) || state.workspaceRoot;
+          const origName = baseName(originalPath) || 'note.md';
+          const stem = stemOf(origName);
+          let candidateName = `${stem} (conflict copy).md`;
+          let candidatePath = `${parent}/${candidateName}`;
+          let counter = 2;
+          while (candidatePath in state.files) {
+            candidateName = `${stem} (conflict copy ${counter}).md`;
+            candidatePath = `${parent}/${candidateName}`;
+            counter += 1;
+          }
+          state.files[candidatePath] = content;
+          return {
+            id: candidatePath,
+            name: candidateName,
+            path: candidatePath,
+            wordCount: countWords(content),
+          } satisfies WorkspaceFile;
+        }
+
+        case 'watch_note_file': {
+          state.watchingNote = String(args?.path ?? '') || null;
+          return null;
+        }
+
+        case 'stop_watching_note': {
+          state.watchingNote = null;
           return null;
         }
 
@@ -880,6 +1020,8 @@ export async function installTauriMock(
             convertedMarkdown: converted.markdown,
             detectedLanguage: converted.detectedLanguage,
             durationMs: converted.durationMs,
+            sourceRevision: revisionOf(sourceContent),
+            sourceLineEnding: detectLineEnding(sourceContent),
           };
           return payload;
         }
@@ -983,12 +1125,62 @@ export async function installTauriMock(
       setOllamaOnline: (online: boolean) => {
         state.ollamaOnline = online;
       },
-      setFailCommand: (cmd: string, message: string | null) => {
-        if (message === null) {
+      setFailCommand: (cmd: string, error: string | IpcError | null) => {
+        if (error === null) {
           delete state.failCommands[cmd];
         } else {
-          state.failCommands[cmd] = message;
+          state.failCommands[cmd] = error;
         }
+      },
+      writeExternalFile: (filePath: string, content: string, emitWatcher = true) => {
+        const fullPath = resolveMockPath(filePath);
+        state.files[fullPath] = content;
+        const rev = revisionOf(content);
+        if (emitWatcher && state.watchingNote && state.watchingNote.toLowerCase() === fullPath.toLowerCase()) {
+          const ev: NoteFileChangedEvent = {
+            path: fullPath,
+            exists: true,
+            revision: rev,
+            content,
+            wordCount: countWords(content),
+            lineEnding: detectLineEnding(content),
+          };
+          dispatchEvent('note-file-changed', ev);
+        }
+        return rev;
+      },
+      deleteExternalFile: (filePath: string, emitWatcher = true) => {
+        const fullPath = resolveMockPath(filePath);
+        delete state.files[fullPath];
+        if (emitWatcher && state.watchingNote && state.watchingNote.toLowerCase() === fullPath.toLowerCase()) {
+          const ev: NoteFileChangedEvent = {
+            path: fullPath,
+            exists: false,
+            revision: null,
+            content: null,
+            wordCount: 0,
+            lineEnding: null,
+          };
+          dispatchEvent('note-file-changed', ev);
+        }
+      },
+      renameReplaceExternalFile: (filePath: string, content: string, emitWatcher = true) => {
+        const fullPath = resolveMockPath(filePath);
+        delete state.files[fullPath];
+        state.files[fullPath] = content;
+        const rev = revisionOf(content);
+        if (emitWatcher && state.watchingNote && state.watchingNote.toLowerCase() === fullPath.toLowerCase()) {
+          const ev: NoteFileChangedEvent = {
+            path: fullPath,
+            exists: true,
+            revision: rev,
+            content,
+            wordCount: countWords(content),
+            lineEnding: detectLineEnding(content),
+          };
+          dispatchEvent('note-file-changed', ev);
+        }
+        return rev;
       },
     };
   }, seed);
@@ -1029,15 +1221,77 @@ export async function clearTauriCalls(page: Page): Promise<void> {
  */
 export async function emitSourceFileUpdated(
   page: Page,
-  payload: SourceFileUpdatedEvent,
+  payload: Omit<SourceFileUpdatedEvent, 'sourceRevision' | 'sourceLineEnding'> &
+    Partial<Pick<SourceFileUpdatedEvent, 'sourceRevision' | 'sourceLineEnding'>>,
 ): Promise<number> {
   return page.evaluate((eventPayload) => {
     const bridge = window.__DRIFTMD_TAURI_MOCK__;
     if (!bridge) {
       throw new Error('Tauri mock bridge is not installed. Call installTauriMock(page) before navigation.');
     }
-    return bridge.emitEvent('source-file-updated', eventPayload);
+    const normalized: SourceFileUpdatedEvent = {
+      sourceRevision: 'sha256:mock-emitted-source-revision',
+      sourceLineEnding: eventPayload.sourceContent.includes('\r\n') ? 'crlf' : 'lf',
+      ...eventPayload,
+    };
+    return bridge.emitEvent('source-file-updated', normalized);
   }, payload);
+}
+
+/**
+ * Simulates an external editor modifying a file on disk (optionally emitting `note-file-changed`).
+ */
+export async function writeExternalMockFile(
+  page: Page,
+  filePath: string,
+  content: string,
+  emitWatcher = true,
+): Promise<string> {
+  return page.evaluate(
+    ({ p, c, emit }) => {
+      const bridge = window.__DRIFTMD_TAURI_MOCK__;
+      if (!bridge) throw new Error('Tauri mock bridge is not installed.');
+      return bridge.writeExternalFile(p, c, emit);
+    },
+    { p: filePath, c: content, emit: emitWatcher },
+  );
+}
+
+/**
+ * Simulates an external process deleting a file on disk (optionally emitting `note-file-changed`).
+ */
+export async function deleteExternalMockFile(
+  page: Page,
+  filePath: string,
+  emitWatcher = true,
+): Promise<void> {
+  await page.evaluate(
+    ({ p, emit }) => {
+      const bridge = window.__DRIFTMD_TAURI_MOCK__;
+      if (!bridge) throw new Error('Tauri mock bridge is not installed.');
+      bridge.deleteExternalFile(p, emit);
+    },
+    { p: filePath, emit: emitWatcher },
+  );
+}
+
+/**
+ * Simulates an external editor atomically replacing a file via temp-file + rename.
+ */
+export async function renameReplaceExternalMockFile(
+  page: Page,
+  filePath: string,
+  content: string,
+  emitWatcher = true,
+): Promise<string> {
+  return page.evaluate(
+    ({ p, c, emit }) => {
+      const bridge = window.__DRIFTMD_TAURI_MOCK__;
+      if (!bridge) throw new Error('Tauri mock bridge is not installed.');
+      return bridge.renameReplaceExternalFile(p, c, emit);
+    },
+    { p: filePath, c: content, emit: emitWatcher },
+  );
 }
 
 /**

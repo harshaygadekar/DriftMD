@@ -4,7 +4,7 @@ import { waitForAppReady } from './helpers/assertions';
 import { canvas, sidebar, splitView, statusBar, titlebar } from './helpers/selectors';
 import { DEFAULT_MOCK_WORKSPACE_ROOT, emitSourceFileUpdated, getTauriCalls, installTauriMock } from './helpers/tauriMock';
 
-const note = readFileSync('e2e/helpers/mixed-note.txt', 'utf8').trimEnd();
+const note = readFileSync('e2e/helpers/mixed-note.txt', 'utf8').replace(/\r\n/g, '\n').trimEnd();
 const snippet = 'function ()=>{\nconsole.log(hrsh)}';
 
 async function checkPreview(host: Locator) {
@@ -110,7 +110,10 @@ for (const moveCaret of [false, true]) {
 test('Split Ctrl+Z cannot revert a newer sync with identical Markdown', async ({ page }) => {
   const root = DEFAULT_MOCK_WORKSPACE_ROOT;
   const targetMdPath = `${root}/patterns.md`;
-  await installTauriMock(page, { files: { [targetMdPath]: 'Layer 1: Cleaning', [`${root}/patterns.js`]: '// Cleaning' } });
+  await installTauriMock(page, {
+    files: { [targetMdPath]: 'Layer 1: Cleaning', [`${root}/patterns.js`]: '// Cleaning' },
+    links: { 'patterns.md': 'patterns.js' },
+  });
   await waitForAppReady(page, { url: '/' });
   await sidebar.openFolderBtn(page).click();
   await sidebar.fileItem(page, 'patterns.md').click();

@@ -1,6 +1,8 @@
 import { reviewHeading } from '../utils/headingPreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Unlink, FileCode2, BookOpen } from 'lucide-react';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { renderMarkdownToDom } from '../editor/markdownWidgets';
 import {
@@ -15,6 +17,8 @@ import {
 } from '../store/uiStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import type { ThemeMode } from '../theme/driftTheme';
+import { formatLineEndingLabel } from '../utils/lineEndings';
+import { applySyncRegionUpdate, parseSyncRegion } from '../utils/syncRegion';
 import { invokeConvertDocument } from '../utils/tauriIpc';
 
 function inferSourceLang(filename: string | null): string | undefined {
@@ -139,8 +143,15 @@ export const SplitWatchView: React.FC = () => {
   const watchedSourceName = useWorkspaceStore((s) => s.watchedSourceName);
   const watchedSourcePath = useWorkspaceStore((s) => s.watchedSourcePath);
   const watchedSourceContent = useWorkspaceStore((s) => s.watchedSourceContent);
+  const watchedSourceLineEnding = useWorkspaceStore((s) => s.watchedSourceLineEnding);
+  const sourceConflict = useWorkspaceStore((s) => s.sourceConflict);
+  const isResolvingSourceConflict = useWorkspaceStore((s) => s.isResolvingSourceConflict);
   const linkSourceFile = useWorkspaceStore((s) => s.linkSourceFile);
+  const insertLinkedSyncSection = useWorkspaceStore((s) => s.insertLinkedSyncSection);
   const updateWatchedSourceContent = useWorkspaceStore((s) => s.updateWatchedSourceContent);
+  const resolveSourceConflictReload = useWorkspaceStore((s) => s.resolveSourceConflictReload);
+  const resolveSourceConflictOverwrite = useWorkspaceStore((s) => s.resolveSourceConflictOverwrite);
+  const resolveSourceConflictDiscard = useWorkspaceStore((s) => s.resolveSourceConflictDiscard);
 
   const [isSplitDragging, setIsSplitDragging] = useState(false);
   const [isEditingSource, setIsEditingSource] = useState(false);
@@ -197,6 +208,14 @@ export const SplitWatchView: React.FC = () => {
         if (!undo || undo.after !== useEditorStore.getState().documentText) return false;
         apply(undo.before);
         undo = null;
+        return true;
+      },
+      applyScopedEdit: (nextText: string) => {
+        const before = useEditorStore.getState().documentText;
+        if (before === nextText) return true;
+        apply(nextText);
+        undo = { before, after: nextText };
+        editor.showUndoBanner(1);
         return true;
       },
     });
@@ -257,9 +276,31 @@ export const SplitWatchView: React.FC = () => {
       ).then((res) => {
         if (seq !== editSeqRef.current) return;
         const current = useEditorStore.getState();
-        if (current.pauseLocked || current.documentText !== editorState.documentText ||
-            useWorkspaceStore.getState().watchedSourceContent !== nextContent) return;
-        current.setDocumentText(res.markdown);
+        const ws = useWorkspaceStore.getState();
+        if (
+          current.pauseLocked ||
+          ws.noteConflict ||
+          ws.sourceConflict ||
+          current.documentText !== editorState.documentText ||
+          ws.watchedSourceContent !== nextContent
+        ) {
+          return;
+        }
+        // Only update an explicit, unambiguous, unedited sync region — never replace the whole note.
+        if (ws.watchedSourceName) {
+          const update = applySyncRegionUpdate(
+            current.documentText,
+            ws.watchedSourceName,
+            res.markdown,
+            'lf',
+          );
+          if (update.status === 'updated' && update.changed) {
+            if (!current.applyScopedEdit(update.note)) {
+              current.setDocumentText(update.note);
+              ws.scheduleAutoSave(update.note);
+            }
+          }
+        }
         if (res.fallbackNote) current.showStatusNote(res.fallbackNote);
       }).catch(() => {
         if (seq === editSeqRef.current) editorState.showStatusNote('Source preview failed');
@@ -318,6 +359,9 @@ export const SplitWatchView: React.FC = () => {
       : showCountdown
         ? `Settling in ${Math.max(1, Math.ceil(settlingRemainingMs / 1000))}s…`
         : 'Synced';
+
+  const syncRegionState = parseSyncRegion(documentText);
+  const canInsertSyncSection = Boolean(watchedSourceName && syncRegionState.status === 'none');
 
   const sourceText = watchedSourceContent ?? '';
   const sourceLines = watchedSourceContent !== null
@@ -425,6 +469,15 @@ export const SplitWatchView: React.FC = () => {
               </select>
             ) : null}
 
+            {canInsertSyncSection ? (
+              <Button
+                label="Insert synced section"
+                variant="ghost"
+                size="sm"
+                onClick={() => void insertLinkedSyncSection()}
+              />
+            ) : null}
+
             {watchedSourceName ? (
               <button
                 type="button"
@@ -464,10 +517,61 @@ export const SplitWatchView: React.FC = () => {
               className="drift-mono"
               style={{ fontSize: 11, color: 'var(--text-tertiary)' }}
             >
-              UTF-8 · LF
+              UTF-8 · {formatLineEndingLabel(watchedSourceLineEnding)}
             </span>
           </Stack>
         </Stack>
+
+        {sourceConflict ? (
+          <Banner
+            status="warning"
+            title={
+              sourceConflict.reason === 'deleted'
+                ? `${sourceConflict.fileName} was deleted on disk`
+                : `${sourceConflict.fileName} changed on disk`
+            }
+            description={
+              sourceConflict.staleNotice ??
+              sourceConflict.diskError ??
+              (sourceConflict.reason === 'deleted'
+                ? 'Your source edits were paused because the file was removed outside DriftMD.'
+                : 'Your source edits were paused to avoid overwriting external changes.')
+            }
+            container="section"
+            endContent={
+              <Stack direction="horizontal" vAlign="center" gap={2}>
+                {sourceConflict.reason === 'deleted' || sourceConflict.diskContent === null ? (
+                  <Button
+                    label="Discard edit"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={isResolvingSourceConflict}
+                    onClick={() => void resolveSourceConflictDiscard()}
+                  />
+                ) : (
+                  <Button
+                    label="Reload source from disk"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={isResolvingSourceConflict}
+                    onClick={() => void resolveSourceConflictReload()}
+                  />
+                )}
+                <Button
+                  label={
+                    sourceConflict.reason === 'deleted'
+                      ? 'Recreate source on disk'
+                      : 'Overwrite source on disk'
+                  }
+                  variant="destructive"
+                  size="sm"
+                  isLoading={isResolvingSourceConflict}
+                  onClick={() => void resolveSourceConflictOverwrite()}
+                />
+              </Stack>
+            }
+          />
+        ) : null}
 
         {watchedSourceName && (sourceLines.length > 0 || isEditingSource) ? (
           <section className="drift-split-source-wrap" aria-label="Source code">

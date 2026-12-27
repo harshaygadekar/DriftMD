@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { canvas, sidebar } from './helpers/selectors';
 import { getMockFiles, installTauriMock } from './helpers/tauriMock';
 
-test('quick switch saves both the source and its derived Markdown before watcher delivery', async ({ page }) => {
+test('quick switch saves both the source and its explicitly synced Markdown section before watcher delivery', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installTauriMock(page, {
     files: { 'a.md': 'before', 'a.js': '// before', 'b.md': 'other' },
@@ -12,12 +12,14 @@ test('quick switch saves both the source and its derived Markdown before watcher
   await sidebar.openFolderBtn(page).click();
   await sidebar.fileItem(page, 'a.md').waitFor();
   await page.keyboard.press('Control+2');
+  await page.getByRole('button', { name: 'Insert synced section' }).click();
   await page.getByRole('button', { name: 'Edit source file' }).click();
   await page.locator('.drift-split-source-textarea').fill('// source revision');
   await sidebar.fileItem(page, 'b.md').click();
   await expect(sidebar.activeFileItem(page)).toHaveText('b.md');
   const files = await getMockFiles(page);
   expect(files['/mock/practice-problems/a.js']).toBe('// source revision');
+  expect(files['/mock/practice-problems/a.md']).toContain('before');
   expect(files['/mock/practice-problems/a.md']).toContain('source revision');
   expect(files['/mock/practice-problems/b.md']).toBe('other');
 });
