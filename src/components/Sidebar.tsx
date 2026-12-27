@@ -683,11 +683,23 @@ export const Sidebar: React.FC<EditorHandle> = ({ editorRef }) => {
           content={
             <LayoutContent padding={5}>
               <Text type="supporting" color="secondary">
-                Move{' '}
-                <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                  {pendingDelete?.name ?? 'this note'}
-                </strong>{' '}
-                to Trash? You can restore it from your system Trash or Recycle Bin.
+                {isDemoWorkspace ? (
+                  <>
+                    Remove{' '}
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                      {pendingDelete?.name ?? 'this note'}
+                    </strong>{' '}
+                    from this demo workspace? Demo notes are temporary and are not moved to system Trash.
+                  </>
+                ) : (
+                  <>
+                    Move{' '}
+                    <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                      {pendingDelete?.name ?? 'this note'}
+                    </strong>{' '}
+                    to Trash? You can restore it from your system Trash or Recycle Bin.
+                  </>
+                )}
               </Text>
             </LayoutContent>
           }

@@ -19,6 +19,8 @@ function formatPreview(text: string): string {
 export const NoteConflictDialog: React.FC = () => {
   const conflict = useWorkspaceStore((s) => s.noteConflict);
   const isResolving = useWorkspaceStore((s) => s.isResolvingConflict);
+  const errorMessage = useWorkspaceStore((s) => s.errorMessage);
+  const clearError = useWorkspaceStore((s) => s.clearError);
   const resolveReload = useWorkspaceStore((s) => s.resolveConflictReload);
   const resolveSaveCopy = useWorkspaceStore((s) => s.resolveConflictSaveCopy);
   const resolveOverwrite = useWorkspaceStore((s) => s.resolveConflictOverwrite);
@@ -71,6 +73,18 @@ export const NoteConflictDialog: React.FC = () => {
                   title="Disk version could not be read as UTF-8"
                   description={conflict.diskError}
                   container="card"
+                />
+              ) : null}
+
+              {errorMessage ? (
+                <Banner
+                  status="error"
+                  title="Conflict resolution failed"
+                  description={errorMessage}
+                  container="card"
+                  isDismissable
+                  dismissLabel="Dismiss error"
+                  onDismiss={clearError}
                 />
               ) : null}
 

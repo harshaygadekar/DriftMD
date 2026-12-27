@@ -1,7 +1,7 @@
 use crate::engine;
 use crate::engine::ollama;
 use crate::file_safety::{
-    atomic_write_bytes, read_file_with_revision, reject_parent_dir_traversal,
+    atomic_write_bytes, read_file_with_revision, reject_parent_dir_traversal, same_file,
     save_note_copy_on_disk, trash_file_with_backend, write_file_checked_with_hook, IpcError,
     IpcErrorCode, LineEnding, OsTrashBackend, PathLockRegistry, TrashBackend, WriteFileResult,
     WorkspaceLockState,
@@ -388,7 +388,9 @@ pub fn rename_or_delete_note_on_disk_with_trash(
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|cur| cur.eq_ignore_ascii_case(&filename));
-            if next_path.exists() && !is_case_only_rename {
+            if fs::symlink_metadata(&next_path).is_ok()
+                && !(is_case_only_rename && same_file(path, &next_path))
+            {
                 return Err(IpcError::already_exists(
                     &next_path,
                     format!("Target note already exists: {filename}"),

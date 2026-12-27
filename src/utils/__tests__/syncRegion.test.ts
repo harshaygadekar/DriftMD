@@ -125,4 +125,98 @@ describe('syncRegion', () => {
       reason: 'source_mismatch',
     });
   });
+
+  it('PR#12 #15: round-trips special filenames like say"hi.js via reversible encoding without breaking plain names', () => {
+    const specialNames = ['say"hi.js', '100% legit.ts', 'a --> b.py', 'foo%20bar.js'];
+    for (const name of specialNames) {
+      const inserted = insertSyncRegion('# Notes', name, '```js\nconst a = 1;\n```', 'lf');
+      expect(inserted.ok).toBe(true);
+      if (!inserted.ok) continue;
+
+      const parsed = parseSyncRegion(inserted.note);
+      expect(parsed.status).toBe('valid');
+      if (parsed.status === 'valid') {
+        expect(parsed.source).toBe(name);
+      }
+
+      const updated = applySyncRegionUpdate(
+        inserted.note,
+        `/tmp/notes/${name}`,
+        '```js\nconst a = 2;\n```',
+        'lf',
+      );
+      expect(updated.status).toBe('updated');
+      if (updated.status === 'updated') {
+        expect(updated.changed).toBe(true);
+        expect(updated.note).toContain('const a = 2;');
+      }
+    }
+
+    // Ordinary filenames remain unencoded in the marker attribute.
+    const plain = renderSyncRegion('closures.js', 'hello');
+    expect(plain).toContain('source="closures.js"');
+
+    // Legacy unencoded / invalid-% attributes still fall back cleanly on parse.
+    const legacy = plain.replace('source="closures.js"', 'source="100%raw.js"');
+    const parsedLegacy = parseSyncRegion(legacy);
+    expect(parsedLegacy.status).toBe('valid');
+    if (parsedLegacy.status === 'valid') {
+      expect(parsedLegacy.source).toBe('100%raw.js');
+    }
+  });
+
+  it('PR#12 #16: rejects generated Markdown with an unclosed fence without corrupting an existing region', () => {
+    const inserted = insertSyncRegion(
+      '# Notes',
+      'closures.js',
+      '```js\nconst value = 1;\n```',
+      'lf',
+    );
+    expect(inserted.ok).toBe(true);
+    if (!inserted.ok) return;
+
+    const badUpdate = applySyncRegionUpdate(
+      inserted.note,
+      'closures.js',
+      '```js\nconst value = 2;',
+      'lf',
+    );
+    expect(badUpdate).toEqual({ status: 'skipped', reason: 'unmatched_open' });
+
+    // Balanced fenced content continues to update cleanly.
+    const goodUpdate = applySyncRegionUpdate(
+      inserted.note,
+      'closures.js',
+      '```js\nconst value = 2;\n```',
+      'lf',
+    );
+    expect(goodUpdate.status).toBe('updated');
+    if (goodUpdate.status === 'updated') {
+      expect(goodUpdate.changed).toBe(true);
+      expect(goodUpdate.note).toContain('const value = 2;');
+    }
+  });
+
+  it('PR#12 #17: refuses insertion inside an unclosed fence in the note or generated Markdown', () => {
+    // Unclosed fence in existing note.
+    const unclosedNote = '```text\nexample';
+    const res = insertSyncRegion(unclosedNote, 'closures.js', 'Plain prose', 'lf');
+    expect(res).toEqual({ ok: false, reason: 'unclosed_fence' });
+
+    // Unclosed fence in generated Markdown.
+    const badGenerated = insertSyncRegion('# Notes', 'closures.js', '```js\nconst x = 1;', 'lf');
+    expect(badGenerated).toEqual({ ok: false, reason: 'unmatched_open' });
+
+    // Closed fence in existing note allows insertion cleanly.
+    const closedNote = '```text\nexample\n```';
+    const okRes = insertSyncRegion(closedNote, 'closures.js', 'Plain prose', 'lf');
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) {
+      const parsed = parseSyncRegion(okRes.note);
+      expect(parsed.status).toBe('valid');
+      if (parsed.status === 'valid') {
+        expect(parsed.body).toBe('Plain prose');
+      }
+    }
+  });
 });

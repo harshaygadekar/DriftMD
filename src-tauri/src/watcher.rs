@@ -54,12 +54,17 @@ struct ActiveWatcher {
     stop_flag: Arc<AtomicBool>,
 }
 
+struct NoteWatcherShared {
+    observed: ObservedNoteState,
+    self_write_gen: u64,
+}
+
 struct ActiveNoteWatcher {
     _watcher: RecommendedWatcher,
     stop_flag: Arc<AtomicBool>,
     lock_key: PathBuf,
     note_path: PathBuf,
-    last_observed: Arc<Mutex<ObservedNoteState>>,
+    shared: Arc<Mutex<NoteWatcherShared>>,
 }
 
 #[derive(Default)]
@@ -202,15 +207,16 @@ impl WatcherState {
         if let Ok(guard) = self.active_note.lock() {
             if let Some(ref active) = *guard {
                 if active.lock_key == key {
-                    let mut obs = active
-                        .last_observed
+                    let mut state = active
+                        .shared
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
-                    *obs = ObservedNoteState {
+                    state.observed = ObservedNoteState {
                         exists: true,
                         revision: Some(new_revision.to_string()),
                         has_error: false,
                     };
+                    state.self_write_gen = state.self_write_gen.wrapping_add(1);
                 }
             }
         }
@@ -267,6 +273,21 @@ impl WatcherState {
     where
         F: Fn(NoteFileChangedEvent) + Send + 'static,
     {
+        self.watch_note_with_inspector(note_path, inspect_note_on_disk, on_event)
+    }
+
+    /// Watches the active note's parent directory using a custom disk inspector
+    /// (allowing deterministic race and ordering tests).
+    pub fn watch_note_with_inspector<I, F>(
+        &self,
+        note_path: PathBuf,
+        inspector: I,
+        on_event: F,
+    ) -> Result<(), IpcError>
+    where
+        I: Fn(&Path) -> NoteFileChangedEvent + Send + 'static,
+        F: Fn(NoteFileChangedEvent) + Send + 'static,
+    {
         reject_parent_dir_traversal(&note_path)?;
         self.stop_note();
 
@@ -283,9 +304,6 @@ impl WatcherState {
             .and_then(|n| n.to_str())
             .ok_or_else(|| IpcError::invalid_input("Invalid note filename", Some(&note_path)))?
             .to_string();
-
-        let initial_state = ObservedNoteState::from_event(&inspect_note_on_disk(&note_path));
-        let last_observed = Arc::new(Mutex::new(initial_state));
 
         let (tx, rx) = mpsc::channel::<()>();
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -327,6 +345,8 @@ impl WatcherState {
                 )
             })?;
 
+        // Register the directory watch BEFORE taking the initial snapshot so changes
+        // occurring during or immediately after inspection are buffered in `rx` and not missed.
         watcher
             .watch(&parent_dir, RecursiveMode::NonRecursive)
             .map_err(|e| {
@@ -338,9 +358,15 @@ impl WatcherState {
                 )
             })?;
 
+        let initial_state = ObservedNoteState::from_event(&inspector(&note_path));
+        let shared = Arc::new(Mutex::new(NoteWatcherShared {
+            observed: initial_state,
+            self_write_gen: 0,
+        }));
+
         let stop_for_thread = Arc::clone(&stop_flag);
         let note_for_thread = note_path.clone();
-        let observed_for_thread = Arc::clone(&last_observed);
+        let shared_for_thread = Arc::clone(&shared);
 
         thread::spawn(move || {
             let mut pending_since: Option<Instant> = None;
@@ -366,20 +392,34 @@ impl WatcherState {
                                 if stop_for_thread.load(Ordering::SeqCst) {
                                     break;
                                 }
-                                let event = inspect_note_on_disk(&note_for_thread);
+                                let gen_before = {
+                                    shared_for_thread
+                                        .lock()
+                                        .unwrap_or_else(|p| p.into_inner())
+                                        .self_write_gen
+                                };
+                                let event = inspector(&note_for_thread);
                                 let next_obs = ObservedNoteState::from_event(&event);
+                                let mut stale_due_to_self_write = false;
                                 let should_emit = {
-                                    let mut guard = observed_for_thread
+                                    let mut guard = shared_for_thread
                                         .lock()
                                         .unwrap_or_else(|p| p.into_inner());
-                                    if *guard == next_obs {
+                                    if guard.self_write_gen != gen_before {
+                                        // A self-write completed while we were reading disk;
+                                        // discard this potentially stale pre-write read and re-check.
+                                        stale_due_to_self_write = true;
+                                        false
+                                    } else if guard.observed == next_obs {
                                         false
                                     } else {
-                                        *guard = next_obs;
+                                        guard.observed = next_obs;
                                         true
                                     }
                                 };
-                                if should_emit && !stop_for_thread.load(Ordering::SeqCst) {
+                                if stale_due_to_self_write {
+                                    pending_since = Some(Instant::now());
+                                } else if should_emit && !stop_for_thread.load(Ordering::SeqCst) {
                                     on_event(event);
                                 }
                             }
@@ -400,7 +440,7 @@ impl WatcherState {
             stop_flag,
             lock_key,
             note_path,
-            last_observed,
+            shared,
         });
 
         Ok(())

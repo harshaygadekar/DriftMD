@@ -1,6 +1,7 @@
 import { reviewHeading } from '../utils/headingPreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link2, Unlink, FileCode2, BookOpen } from 'lucide-react';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Stack } from '@astryxdesign/core/Stack';
 import { renderMarkdownToDom } from '../editor/markdownWidgets';
@@ -143,9 +144,14 @@ export const SplitWatchView: React.FC = () => {
   const watchedSourcePath = useWorkspaceStore((s) => s.watchedSourcePath);
   const watchedSourceContent = useWorkspaceStore((s) => s.watchedSourceContent);
   const watchedSourceLineEnding = useWorkspaceStore((s) => s.watchedSourceLineEnding);
+  const sourceConflict = useWorkspaceStore((s) => s.sourceConflict);
+  const isResolvingSourceConflict = useWorkspaceStore((s) => s.isResolvingSourceConflict);
   const linkSourceFile = useWorkspaceStore((s) => s.linkSourceFile);
   const insertLinkedSyncSection = useWorkspaceStore((s) => s.insertLinkedSyncSection);
   const updateWatchedSourceContent = useWorkspaceStore((s) => s.updateWatchedSourceContent);
+  const resolveSourceConflictReload = useWorkspaceStore((s) => s.resolveSourceConflictReload);
+  const resolveSourceConflictOverwrite = useWorkspaceStore((s) => s.resolveSourceConflictOverwrite);
+  const resolveSourceConflictDiscard = useWorkspaceStore((s) => s.resolveSourceConflictDiscard);
 
   const [isSplitDragging, setIsSplitDragging] = useState(false);
   const [isEditingSource, setIsEditingSource] = useState(false);
@@ -274,6 +280,7 @@ export const SplitWatchView: React.FC = () => {
         if (
           current.pauseLocked ||
           ws.noteConflict ||
+          ws.sourceConflict ||
           current.documentText !== editorState.documentText ||
           ws.watchedSourceContent !== nextContent
         ) {
@@ -514,6 +521,57 @@ export const SplitWatchView: React.FC = () => {
             </span>
           </Stack>
         </Stack>
+
+        {sourceConflict ? (
+          <Banner
+            status="warning"
+            title={
+              sourceConflict.reason === 'deleted'
+                ? `${sourceConflict.fileName} was deleted on disk`
+                : `${sourceConflict.fileName} changed on disk`
+            }
+            description={
+              sourceConflict.staleNotice ??
+              sourceConflict.diskError ??
+              (sourceConflict.reason === 'deleted'
+                ? 'Your source edits were paused because the file was removed outside DriftMD.'
+                : 'Your source edits were paused to avoid overwriting external changes.')
+            }
+            container="section"
+            endContent={
+              <Stack direction="horizontal" vAlign="center" gap={2}>
+                {sourceConflict.reason === 'deleted' || sourceConflict.diskContent === null ? (
+                  <Button
+                    label="Discard edit"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={isResolvingSourceConflict}
+                    onClick={() => void resolveSourceConflictDiscard()}
+                  />
+                ) : (
+                  <Button
+                    label="Reload source from disk"
+                    variant="secondary"
+                    size="sm"
+                    isDisabled={isResolvingSourceConflict}
+                    onClick={() => void resolveSourceConflictReload()}
+                  />
+                )}
+                <Button
+                  label={
+                    sourceConflict.reason === 'deleted'
+                      ? 'Recreate source on disk'
+                      : 'Overwrite source on disk'
+                  }
+                  variant="destructive"
+                  size="sm"
+                  isLoading={isResolvingSourceConflict}
+                  onClick={() => void resolveSourceConflictOverwrite()}
+                />
+              </Stack>
+            }
+          />
+        ) : null}
 
         {watchedSourceName && (sourceLines.length > 0 || isEditingSource) ? (
           <section className="drift-split-source-wrap" aria-label="Source code">
