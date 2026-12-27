@@ -44,6 +44,8 @@ describe('Track A note safety store behavior (A1–A4 + CRLF)', () => {
       autoFormatEnabled: true,
       pauseLocked: false,
       isManualMode: false,
+      idlePhase: 'IDLE',
+      statusNote: null,
       editorActions: null,
     });
     useWorkspaceStore.setState({
@@ -316,5 +318,63 @@ describe('Track A note safety store behavior (A1–A4 + CRLF)', () => {
     expect(useWorkspaceStore.getState().canRetrySave).toBe(false);
     expect(useWorkspaceStore.getState().saveStatus).toBe('saved');
     expect(useWorkspaceStore.getState().activeFileRevision).toBe('sha256:rev2');
+  });
+
+  it('A2/A5: failed openFolderPath (workspace_locked) preserves current workspace watchers and shows lock message', async () => {
+    vi.mocked(tauriIpc.invokeOpenWorkspaceFolder).mockRejectedValueOnce(
+      new tauriIpc.DriftIpcError({
+        code: 'workspace_locked',
+        message: 'Workspace already locked by another instance',
+        path: '/tmp/other-notes',
+      }),
+    );
+
+    await useWorkspaceStore.getState().openFolderPath('/tmp/other-notes');
+
+    expect(tauriIpc.invokeStopWatchingNote).not.toHaveBeenCalled();
+    expect(tauriIpc.invokeStopWatching).not.toHaveBeenCalled();
+    expect(useWorkspaceStore.getState().rootPath).toBe('/tmp/notes');
+    expect(useWorkspaceStore.getState().activeFileId).toBe('/tmp/notes/closures.md');
+    expect(useWorkspaceStore.getState().errorMessage).toContain('already open in another DriftMD window');
+  });
+
+  it('A1/editor-core: applySourceFileUpdate NEVER mutates note while idlePhase is RAW_ACTIVE', async () => {
+    const inserted = insertSyncRegion(
+      'HANDWRITTEN KEEP ME',
+      'closures.js',
+      '```js\nconst value = 1;\n```',
+      'lf',
+    );
+    expect(inserted.ok).toBe(true);
+    if (!inserted.ok) return;
+
+    const scopedSpy = vi.fn(() => true);
+    useEditorStore.setState({
+      documentText: inserted.note,
+      idlePhase: 'RAW_ACTIVE',
+    });
+    useEditorStore.getState().registerEditorActions({
+      undoFormat: () => false,
+      forceConvert: () => {},
+      formatDocument: async () => {},
+      applyScopedEdit: scopedSpy,
+    });
+
+    await useWorkspaceStore.getState().applySourceFileUpdate({
+      sourcePath: '/tmp/notes/closures.js',
+      targetMdPath: '/tmp/notes/closures.md',
+      sourceContent: 'const value = 2;',
+      convertedMarkdown: '```js\nconst value = 2;\n```',
+      detectedLanguage: 'js',
+      durationMs: 2,
+      sourceRevision: 'sha256:src2',
+      sourceLineEnding: 'lf',
+    });
+    await flushPendingEdits();
+
+    expect(scopedSpy).not.toHaveBeenCalled();
+    expect(tauriIpc.invokeWriteFile).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().documentText).toBe(inserted.note);
+    expect(useEditorStore.getState().statusNote).toContain('sync paused while typing');
   });
 });

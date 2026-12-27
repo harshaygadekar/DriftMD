@@ -844,6 +844,10 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
     }
 
     public applyScopedEdit(nextText: string): boolean {
+      // Never mutate CodeMirror document state while the user is actively typing (RAW_ACTIVE).
+      if (useEditorStore.getState().idlePhase === 'RAW_ACTIVE') {
+        return false;
+      }
       const current = this.view.state.doc.toString();
       if (current === nextText) return true;
       const head = Math.min(this.view.state.selection.main.head, nextText.length);

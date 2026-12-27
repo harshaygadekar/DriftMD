@@ -474,12 +474,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   openFolderPath: async (path: string) => {
     if (!(await flushPendingEdits())) return;
-    await invokeStopWatching();
-    await invokeStopWatchingNote();
 
     try {
       const tree = await invokeOpenWorkspaceFolder(path);
       if (hasPendingEdits()) return;
+
+      // Stop previous workspace watchers only after the new folder opens cleanly so
+      // a failed switch (e.g. workspace_locked) keeps the current workspace guarded.
+      await invokeStopWatching();
+      await invokeStopWatchingNote();
+
       const firstFile = tree.files[0] ?? null;
 
       set({
@@ -926,7 +930,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return false;
     }
 
-    if (!editor.applyScopedEdit(inserted.note)) {
+    if (editor.editorActions?.applyScopedEdit) {
+      if (!editor.editorActions.applyScopedEdit(inserted.note)) {
+        return false;
+      }
+    } else {
       editor.setDocumentText(inserted.note);
       get().scheduleAutoSave(inserted.note);
     }
@@ -1038,10 +1046,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       editor.pauseLocked ||
       !editor.autoFormatEnabled ||
       editor.isManualMode ||
+      editor.idlePhase === 'RAW_ACTIVE' ||
       state.noteConflict
     ) {
       pendingPreview = null;
-      if (editor.pauseLocked) {
+      if (editor.idlePhase === 'RAW_ACTIVE') {
+        editor.showStatusNote('Source changed · sync paused while typing');
+      } else if (editor.pauseLocked) {
         editor.showStatusNote(`Auto-sync paused for ${state.watchedSourceName ?? 'source'}`);
       }
       return;
@@ -1072,7 +1083,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     if (!update.changed) return;
 
-    if (!editor.applyScopedEdit(update.note)) {
+    if (editor.editorActions?.applyScopedEdit) {
+      if (!editor.editorActions.applyScopedEdit(update.note)) {
+        editor.showStatusNote('Source changed · sync paused while typing');
+        return;
+      }
+    } else {
       editor.setDocumentText(update.note);
       get().scheduleAutoSave(update.note);
     }
