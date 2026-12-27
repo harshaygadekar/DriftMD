@@ -185,7 +185,7 @@ export function buildSyntaxHighlightExtension(themeMode: ThemeMode): Extension {
   );
 }
 
-interface FormatUndoRecord {
+export interface FormatUndoRecord {
   from: number;
   to: number;
   rawText: string;
@@ -193,14 +193,17 @@ interface FormatUndoRecord {
   isLatestEdit: boolean;
 }
 
-function mapFormatUndoThroughUpdate(
+export function mapFormatUndoThroughUpdate(
   record: FormatUndoRecord | null,
-  update: ViewUpdate,
+  update: Pick<ViewUpdate, 'transactions'>,
 ): FormatUndoRecord | null {
   if (!record) return null;
   let current: FormatUndoRecord | null = record;
   for (const tr of update.transactions) {
-    if (tr.annotation(driftExternalSyncAnnotation)) {
+    if (
+      tr.annotation(driftExternalSyncAnnotation) ||
+      tr.annotation(driftScopedSyncAnnotation)
+    ) {
       return null;
     }
     if (tr.annotation(driftFormatUndoAnnotation) || tr.annotation(driftAutoFormatAnnotation)) {
@@ -461,7 +464,11 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         if (update.docChanged) {
           this.docVersion += 1;
         }
+        const prevFormatUndo = this.lastFormatUndo;
         this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+        if (prevFormatUndo && !this.lastFormatUndo) {
+          useEditorStore.getState().dismissUndoBanner();
+        }
       }
 
       performAiPolish(): void {
@@ -735,7 +742,11 @@ export function createDriftExtensions(opts: DriftExtensionOptions): Extension[] 
         this.docVersion += 1;
       }
 
+      const prevFormatUndo = this.lastFormatUndo;
       this.lastFormatUndo = mapFormatUndoThroughUpdate(this.lastFormatUndo, update);
+      if (prevFormatUndo && !this.lastFormatUndo) {
+        useEditorStore.getState().dismissUndoBanner();
+      }
 
       if (isExternal || isAutoFormat || isFormatUndo || isScopedSync) this.pending = null;
       if (isExternal) {

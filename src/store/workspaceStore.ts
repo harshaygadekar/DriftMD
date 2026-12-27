@@ -62,6 +62,20 @@ export interface NoteConflictState {
   detectedAt: number;
 }
 
+export interface SourceConflictState {
+  path: string;
+  fileName: string;
+  reason: ConflictReason;
+  expectedRevision: string | null;
+  diskRevision: string | null;
+  diskContent: string | null;
+  diskLineEnding: LineEnding | null;
+  diskError: string | null;
+  localContent: string;
+  staleNotice: string | null;
+  detectedAt: number;
+}
+
 const INITIAL_DEMO_FILES: WorkspaceFile[] = DEMO_FILES.map((f) => ({
   id: f.id,
   name: f.name,
@@ -160,6 +174,8 @@ export interface WorkspaceState {
   canRetrySave: boolean;
   noteConflict: NoteConflictState | null;
   isResolvingConflict: boolean;
+  sourceConflict: SourceConflictState | null;
+  isResolvingSourceConflict: boolean;
   watchedSourceName: string | null;
   watchedSourcePath: string | null;
   watchedSourceContent: string;
@@ -188,6 +204,9 @@ export interface WorkspaceState {
   resolveConflictSaveCopy: () => Promise<boolean>;
   resolveConflictOverwrite: () => Promise<boolean>;
   resolveConflictDiscardDeleted: () => Promise<boolean>;
+  resolveSourceConflictReload: () => Promise<boolean>;
+  resolveSourceConflictOverwrite: () => Promise<boolean>;
+  resolveSourceConflictDiscard: () => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -207,7 +226,7 @@ interface SaveQueueOptions {
 
 function computeIdleSaveStatus(): SaveStatus {
   const s = useWorkspaceStore.getState();
-  if (s.noteConflict) return 'conflict';
+  if (s.noteConflict || s.sourceConflict) return 'conflict';
   if (s.canRetrySave) return 'error';
   return hasPendingEdits() ? 'unsaved' : 'saved';
 }
@@ -231,7 +250,11 @@ function createSaveQueue(opts: SaveQueueOptions) {
     writing = invokeWriteFile(edit.path, edit.content, expectedRevision)
       .then((result) => {
         if (result.status === 'conflict') {
-          opts.onConflict(edit.path, edit.content, expectedRevision, result);
+          const latestContent =
+            pending && samePath(pending.path, edit.path)
+              ? pending.content
+              : edit.content;
+          opts.onConflict(edit.path, latestContent, expectedRevision, result);
           return false;
         }
         opts.onSaved(edit.path, result.revision, result.wordCount, result.lineEnding);
@@ -291,8 +314,9 @@ function createSaveQueue(opts: SaveQueueOptions) {
     schedule(path: string, content: string) {
       clearTimeout(timer);
       pending = { path, content };
+      const s = useWorkspaceStore.getState();
       useWorkspaceStore.setState({
-        saveStatus: useWorkspaceStore.getState().noteConflict ? 'conflict' : 'unsaved',
+        saveStatus: s.noteConflict || s.sourceConflict ? 'conflict' : 'unsaved',
       });
       timer = setTimeout(() => void flush(), AUTO_SAVE_DEBOUNCE_MS);
     },
@@ -360,11 +384,27 @@ const sources = createSaveQueue({
       watchedSourceSaveLineEnding: resolveSaveLineEnding(lineEnding),
     });
   },
-  onConflict: (path) => {
+  onConflict: (path, localContent, expectedRevision, result) => {
     sources.pause();
     pendingPreview = null;
+    const s = useWorkspaceStore.getState();
     useWorkspaceStore.setState({
-      errorMessage: `${fileNameFromPath(path)} changed externally on disk. Your source edit was paused to avoid overwriting external changes.`,
+      sourceConflict: {
+        path,
+        fileName: fileNameFromPath(path),
+        reason: result.reason,
+        expectedRevision,
+        diskRevision: result.diskRevision,
+        diskContent: result.diskContent,
+        diskLineEnding: result.diskLineEnding ?? null,
+        diskError: result.diskError ?? null,
+        localContent,
+        staleNotice: s.sourceConflict
+          ? 'The source file changed on disk again. Reload or overwrite with the latest disk revision.'
+          : null,
+        detectedAt: Date.now(),
+      },
+      saveStatus: 'conflict',
       canRetrySave: false,
     });
   },
@@ -372,6 +412,12 @@ const sources = createSaveQueue({
 
 const hasPendingEdits = () => notes.hasPending() || sources.hasPending();
 let pendingPreview: { source: string; target: string; content: string } | null = null;
+let deferredSourceUpdate: {
+  sourcePath: string;
+  targetMdPath: string;
+  sourceName: string;
+  convertedMarkdown: string;
+} | null = null;
 
 function serializeActiveNote(): string {
   const s = useWorkspaceStore.getState();
@@ -406,19 +452,96 @@ async function finishSourceEdit() {
 }
 
 export async function flushPendingEdits() {
-  if (useWorkspaceStore.getState().noteConflict) return false;
+  const initial = useWorkspaceStore.getState();
+  if (initial.noteConflict || initial.sourceConflict) return false;
   // An edit can arrive while IPC is in flight. Never replace a dirty buffer.
   while (hasPendingEdits() || pendingPreview) {
-    if (useWorkspaceStore.getState().noteConflict) return false;
+    const cur = useWorkspaceStore.getState();
+    if (cur.noteConflict || cur.sourceConflict) return false;
     if (!(await finishSourceEdit()) || !(await notes.flush())) return false;
   }
-  return !useWorkspaceStore.getState().noteConflict;
+  const after = useWorkspaceStore.getState();
+  return !after.noteConflict && !after.sourceConflict;
 }
 
 export function resetWorkspaceQueuesForTest(): void {
   notes.clear();
   sources.clear();
   pendingPreview = null;
+  deferredSourceUpdate = null;
+}
+
+function applyConvertedSyncToActiveNote(
+  sourceLabel: string,
+  convertedMarkdown: string,
+): 'applied' | 'unchanged' | 'skipped' | 'busy' {
+  const editor = useEditorStore.getState();
+  const currentLf = editor.documentText;
+  const update = applySyncRegionUpdate(
+    currentLf,
+    sourceLabel,
+    convertedMarkdown,
+    'lf',
+  );
+
+  if (update.status === 'skipped') {
+    pendingPreview = null;
+    if (update.reason === 'edited_by_hand') {
+      editor.showStatusNote(`Synced section edited manually · ${sourceLabel} sync paused`);
+    } else if (update.reason === 'source_mismatch') {
+      editor.showStatusNote(`Sync section targets a different source · skipped`);
+    } else if (update.reason !== 'no_region') {
+      editor.showStatusNote(`Sync markers are invalid or ambiguous · skipped`);
+    }
+    return 'skipped';
+  }
+
+  if (!update.changed) return 'unchanged';
+
+  if (editor.editorActions?.applyScopedEdit) {
+    if (!editor.editorActions.applyScopedEdit(update.note)) {
+      editor.showStatusNote('Source changed · sync paused while typing');
+      return 'busy';
+    }
+  } else {
+    editor.setDocumentText(update.note);
+    useWorkspaceStore.getState().scheduleAutoSave(update.note);
+  }
+  editor.showStatusNote(`Synced section from ${sourceLabel}`);
+  return 'applied';
+}
+
+function replayDeferredSourceUpdate(): void {
+  const deferred = deferredSourceUpdate;
+  if (!deferred) return;
+  const state = useWorkspaceStore.getState();
+  const active = state.getActiveFile();
+  const editor = useEditorStore.getState();
+
+  if (editor.idlePhase === 'RAW_ACTIVE' || editor.idlePhase === 'CONVERTING') {
+    return;
+  }
+
+  deferredSourceUpdate = null;
+
+  if (
+    !active ||
+    !samePath(active.path, deferred.targetMdPath) ||
+    !samePath(state.watchedSourcePath, deferred.sourcePath) ||
+    state.noteConflict ||
+    editor.pauseLocked ||
+    !editor.autoFormatEnabled ||
+    editor.isManualMode ||
+    !deferred.convertedMarkdown.trim()
+  ) {
+    return;
+  }
+
+  const sourceLabel = state.watchedSourceName ?? deferred.sourceName;
+  const outcome = applyConvertedSyncToActiveNote(sourceLabel, deferred.convertedMarkdown);
+  if (outcome === 'busy') {
+    deferredSourceUpdate = deferred;
+  }
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -441,6 +564,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   canRetrySave: false,
   noteConflict: null,
   isResolvingConflict: false,
+  sourceConflict: null,
+  isResolvingSourceConflict: false,
   watchedSourceName: 'patterns.js',
   watchedSourcePath: `${DEMO_WORKSPACE_NAME}/patterns.js`,
   watchedSourceContent: RAW_JS_SOURCE_LINES.join('\n'),
@@ -475,12 +600,30 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   openFolderPath: async (path: string) => {
     if (!(await flushPendingEdits())) return;
 
+    const prevRootPath = get().rootPath;
+    const prevIsDemo = get().isDemoWorkspace;
+
     try {
       const tree = await invokeOpenWorkspaceFolder(path);
-      if (hasPendingEdits()) return;
+      if (hasPendingEdits() || get().noteConflict || get().sourceConflict) {
+        if (!prevIsDemo && prevRootPath && !samePath(prevRootPath, path)) {
+          try {
+            await invokeOpenWorkspaceFolder(prevRootPath);
+          } catch (reopenErr) {
+            set({
+              errorMessage: formatIpcFailure(
+                reopenErr,
+                'Could not restore the previous workspace lock',
+              ),
+            });
+          }
+        }
+        return;
+      }
 
       // Stop previous workspace watchers only after the new folder opens cleanly so
       // a failed switch (e.g. workspace_locked) keeps the current workspace guarded.
+      deferredSourceUpdate = null;
       await invokeStopWatching();
       await invokeStopWatchingNote();
 
@@ -500,6 +643,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         saveStatus: 'saved',
         canRetrySave: false,
         noteConflict: null,
+        sourceConflict: null,
+        isResolvingSourceConflict: false,
         watchedSourceName: null,
         watchedSourcePath: null,
         watchedSourceContent: '',
@@ -537,6 +682,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         demoBuffers[prevId] = useEditorStore.getState().documentText;
       }
       const nextContent = demoBuffers[target.id] ?? `# ${target.name}\n\n`;
+      deferredSourceUpdate = null;
       set({
         activeFileId: target.id,
         activeFileRevision: null,
@@ -545,6 +691,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         saveStatus: 'saved',
         canRetrySave: false,
         noteConflict: null,
+        sourceConflict: null,
+        isResolvingSourceConflict: false,
         watchedSourceName: target.linkedSource ?? null,
         watchedSourcePath: target.linkedSourcePath ?? null,
         watchedSourceContent: target.linkedSource
@@ -562,6 +710,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
       const lineEnding = payload.lineEnding ?? detectLineEnding(payload.content);
       const saveLineEnding = resolveSaveLineEnding(lineEnding, payload.content);
+      deferredSourceUpdate = null;
 
       set({
         activeFileId: target.id,
@@ -571,6 +720,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         saveStatus: 'saved',
         canRetrySave: false,
         noteConflict: null,
+        sourceConflict: null,
+        isResolvingSourceConflict: false,
         errorMessage: null,
       });
       useEditorStore.getState().setDocumentText(normalizeToLf(payload.content));
@@ -752,6 +903,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     const wasActive = state.activeFileId === fileId;
     if (wasActive) {
+      if (get().sourceConflict) return false;
       while (sources.hasPending()) {
         if (!(await sources.flush())) return false;
       }
@@ -768,6 +920,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         if (wasActive) {
           notes.discard(target.path);
           pendingPreview = null;
+          deferredSourceUpdate = null;
           set({
             saveStatus: 'saved',
             canRetrySave: false,
@@ -829,6 +982,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!(await flushPendingEdits()) || get().activeFileId !== active.id) return;
 
     if (!sourcePath) {
+      deferredSourceUpdate = null;
       await invokeStopWatching();
       set((s) => ({
         watchedSourceName: null,
@@ -838,6 +992,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         watchedSourceLineEnding: 'lf',
         watchedSourceSaveLineEnding: 'lf',
         lastConvertedSourceMarkdown: null,
+        sourceConflict: null,
+        isResolvingSourceConflict: false,
         files: s.files.map((f) =>
           f.id === active.id
             ? { ...f, linkedSource: undefined, linkedSourcePath: undefined }
@@ -848,6 +1004,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
+    deferredSourceUpdate = null;
     const entry = state.sourceFiles.find((sf) => sf.path === sourcePath);
     const sourceName =
       entry?.name ?? sourcePath.split(/[\\/]/).pop() ?? 'source';
@@ -855,6 +1012,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((s) => ({
       watchedSourceName: sourceName,
       watchedSourcePath: sourcePath,
+      sourceConflict: null,
+      isResolvingSourceConflict: false,
       files: s.files.map((f) =>
         f.id === active.id
           ? { ...f, linkedSource: sourceName, linkedSourcePath: sourcePath }
@@ -904,41 +1063,68 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   insertLinkedSyncSection: async (): Promise<boolean> => {
-    const state = get();
-    const active = state.getActiveFile();
-    if (!active || !state.watchedSourceName || state.noteConflict) return false;
+    const initialState = get();
+    const initialActive = initialState.getActiveFile();
+    if (!initialActive || !initialState.watchedSourceName || initialState.noteConflict) return false;
 
-    const editor = useEditorStore.getState();
-    let converted = state.lastConvertedSourceMarkdown;
+    const capturedNotePath = initialActive.path;
+    const capturedSourcePath = initialState.watchedSourcePath;
+    const capturedSourceName = initialState.watchedSourceName;
+
+    let converted = initialState.lastConvertedSourceMarkdown;
     if (!converted) {
-      const res = await invokeConvertDocument(
-        state.watchedSourceContent,
-        { ...editor.getConversionConfig(), engineMode: 'local_instant' },
-        inferLangHintFromName(state.watchedSourceName) ?? undefined,
-      );
-      converted = res.markdown;
+      const initialEditor = useEditorStore.getState();
+      try {
+        const res = await invokeConvertDocument(
+          initialState.watchedSourceContent,
+          { ...initialEditor.getConversionConfig(), engineMode: 'local_instant' },
+          inferLangHintFromName(capturedSourceName) ?? undefined,
+        );
+        converted = res.markdown;
+      } catch {
+        useEditorStore.getState().showStatusNote('Failed to convert linked source');
+        return false;
+      }
     }
 
-    const currentLf = editor.documentText;
-    const inserted = insertSyncRegion(currentLf, state.watchedSourceName, converted, 'lf');
+    const freshState = get();
+    const freshActive = freshState.getActiveFile();
+    const freshEditor = useEditorStore.getState();
+    const sourceMatches = capturedSourcePath
+      ? samePath(freshState.watchedSourcePath, capturedSourcePath)
+      : freshState.watchedSourcePath === null;
+    if (
+      !freshActive ||
+      !samePath(freshActive.path, capturedNotePath) ||
+      !sourceMatches ||
+      freshState.watchedSourceName !== capturedSourceName ||
+      freshState.noteConflict
+    ) {
+      return false;
+    }
+
+    const currentLf = freshEditor.documentText;
+    const inserted = insertSyncRegion(currentLf, capturedSourceName, converted, 'lf');
     if (!inserted.ok) {
-      editor.showStatusNote(
+      freshEditor.showStatusNote(
         inserted.reason === 'already_exists'
           ? 'A synced section already exists in this note'
-          : 'Existing sync markers are invalid — fix or remove them first',
+          : inserted.reason === 'unclosed_fence'
+            ? 'Close the open code fence before inserting a synced section'
+            : 'Existing sync markers are invalid — fix or remove them first',
       );
       return false;
     }
 
-    if (editor.editorActions?.applyScopedEdit) {
-      if (!editor.editorActions.applyScopedEdit(inserted.note)) {
+    if (freshEditor.editorActions?.applyScopedEdit) {
+      if (!freshEditor.editorActions.applyScopedEdit(inserted.note)) {
         return false;
       }
     } else {
-      editor.setDocumentText(inserted.note);
+      freshEditor.setDocumentText(inserted.note);
       get().scheduleAutoSave(inserted.note);
     }
-    editor.showStatusNote(`Inserted synced section for ${state.watchedSourceName}`);
+    freshEditor.showStatusNote(`Inserted synced section for ${capturedSourceName}`);
     return true;
   },
 
@@ -980,7 +1166,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   retrySave: async (): Promise<boolean> => {
     const state = get();
-    if (state.noteConflict) return false;
+    if (state.noteConflict || state.sourceConflict) return false;
     const ok = await flushPendingEdits();
     if (ok) {
       set({ canRetrySave: false, errorMessage: null, saveStatus: 'saved' });
@@ -1000,11 +1186,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
 
+    const serialized = applyLineEnding(lfContent, state.watchedSourceSaveLineEnding);
+    if (state.sourceConflict && samePath(state.sourceConflict.path, state.watchedSourcePath)) {
+      pendingPreview = null;
+      set((s) =>
+        s.sourceConflict
+          ? { sourceConflict: { ...s.sourceConflict, localContent: serialized } }
+          : {},
+      );
+      return;
+    }
+
     const active = state.getActiveFile();
     if (active) {
       pendingPreview = { source: state.watchedSourcePath, target: active.path, content: lfContent };
     }
-    const serialized = applyLineEnding(lfContent, state.watchedSourceSaveLineEnding);
     sources.schedule(state.watchedSourcePath, serialized);
   },
 
@@ -1018,6 +1214,29 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     ) {
       return;
     }
+
+    if (state.sourceConflict && samePath(state.sourceConflict.path, payload.sourcePath)) {
+      const diskLineEnding = payload.sourceLineEnding ?? detectLineEnding(payload.sourceContent);
+      set((s) =>
+        s.sourceConflict
+          ? {
+              sourceConflict: {
+                ...s.sourceConflict,
+                reason: 'modified',
+                diskRevision: payload.sourceRevision ?? s.sourceConflict.diskRevision,
+                diskContent: payload.sourceContent,
+                diskLineEnding,
+                diskError: null,
+                staleNotice:
+                  'The source file changed on disk again. Reload or overwrite with the latest disk revision.',
+                detectedAt: Date.now(),
+              },
+            }
+          : {},
+      );
+      return;
+    }
+
     const incomingSourceLf = normalizeToLf(payload.sourceContent);
     if (
       (pendingPreview || sources.hasPending()) &&
@@ -1046,53 +1265,41 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       editor.pauseLocked ||
       !editor.autoFormatEnabled ||
       editor.isManualMode ||
-      editor.idlePhase === 'RAW_ACTIVE' ||
       state.noteConflict
     ) {
       pendingPreview = null;
-      if (editor.idlePhase === 'RAW_ACTIVE') {
-        editor.showStatusNote('Source changed · sync paused while typing');
-      } else if (editor.pauseLocked) {
+      deferredSourceUpdate = null;
+      if (editor.pauseLocked) {
         editor.showStatusNote(`Auto-sync paused for ${state.watchedSourceName ?? 'source'}`);
       }
       return;
     }
 
-    // Track A1: NEVER replace an entire Markdown note. Update ONLY an explicit,
-    // unambiguous, unedited sync region for this exact source file.
-    const currentLf = editor.documentText;
     const sourceLabel = state.watchedSourceName ?? fileNameFromPath(payload.sourcePath);
-    const update = applySyncRegionUpdate(
-      currentLf,
-      sourceLabel,
-      payload.convertedMarkdown,
-      'lf',
-    );
-
-    if (update.status === 'skipped') {
+    if (editor.idlePhase === 'RAW_ACTIVE' || editor.idlePhase === 'CONVERTING') {
       pendingPreview = null;
-      if (update.reason === 'edited_by_hand') {
-        editor.showStatusNote(`Synced section edited manually · ${sourceLabel} sync paused`);
-      } else if (update.reason === 'source_mismatch') {
-        editor.showStatusNote(`Sync section targets a different source · skipped`);
-      } else if (update.reason !== 'no_region') {
-        editor.showStatusNote(`Sync markers are invalid or ambiguous · skipped`);
-      }
+      deferredSourceUpdate = {
+        sourcePath: payload.sourcePath,
+        targetMdPath: payload.targetMdPath,
+        sourceName: sourceLabel,
+        convertedMarkdown: payload.convertedMarkdown,
+      };
+      editor.showStatusNote('Source changed · sync paused while typing');
       return;
     }
 
-    if (!update.changed) return;
-
-    if (editor.editorActions?.applyScopedEdit) {
-      if (!editor.editorActions.applyScopedEdit(update.note)) {
-        editor.showStatusNote('Source changed · sync paused while typing');
-        return;
-      }
-    } else {
-      editor.setDocumentText(update.note);
-      get().scheduleAutoSave(update.note);
+    deferredSourceUpdate = null;
+    // Track A1: NEVER replace an entire Markdown note. Update ONLY an explicit,
+    // unambiguous, unedited sync region for this exact source file.
+    const outcome = applyConvertedSyncToActiveNote(sourceLabel, payload.convertedMarkdown);
+    if (outcome === 'busy') {
+      deferredSourceUpdate = {
+        sourcePath: payload.sourcePath,
+        targetMdPath: payload.targetMdPath,
+        sourceName: sourceLabel,
+        convertedMarkdown: payload.convertedMarkdown,
+      };
     }
-    editor.showStatusNote(`Synced section from ${sourceLabel}`);
   },
 
   handleNoteFileChanged: (event: NoteFileChangedEvent) => {
@@ -1207,7 +1414,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   resolveConflictReload: async (): Promise<boolean> => {
     const conflict = get().noteConflict;
     if (!conflict || get().isResolvingConflict) return false;
-    set({ isResolvingConflict: true });
+    set({ isResolvingConflict: true, errorMessage: null });
     try {
       const fresh = await invokeReadFile(conflict.path);
       notes.discard(conflict.path);
@@ -1258,7 +1465,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   resolveConflictSaveCopy: async (): Promise<boolean> => {
     const conflict = get().noteConflict;
     if (!conflict || get().isResolvingConflict) return false;
-    set({ isResolvingConflict: true });
+    set({ isResolvingConflict: true, errorMessage: null });
     try {
       const copy = await invokeSaveNoteCopy(conflict.path, conflict.localContent);
       notes.discard(conflict.path);
@@ -1288,7 +1495,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   resolveConflictOverwrite: async (): Promise<boolean> => {
     const conflict = get().noteConflict;
     if (!conflict || get().isResolvingConflict) return false;
-    set({ isResolvingConflict: true });
+    set({ isResolvingConflict: true, errorMessage: null });
     try {
       // Pass the exact disk revision the user reviewed (or null if recreating a deleted file)
       // so stale conflict resolutions are caught if disk changed again in the meantime.
@@ -1354,8 +1561,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   resolveConflictDiscardDeleted: async (): Promise<boolean> => {
     const conflict = get().noteConflict;
     if (!conflict || get().isResolvingConflict) return false;
-    set({ isResolvingConflict: true });
+    set({ isResolvingConflict: true, errorMessage: null });
     try {
+      deferredSourceUpdate = null;
       await invokeStopWatchingNote();
       notes.discard(conflict.path);
       const remaining = get().files.filter((f) => !samePath(f.path, conflict.path));
@@ -1388,8 +1596,168 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  resolveSourceConflictReload: async (): Promise<boolean> => {
+    const conflict = get().sourceConflict;
+    if (!conflict || get().isResolvingSourceConflict) return false;
+    set({ isResolvingSourceConflict: true, errorMessage: null });
+    try {
+      const fresh = await invokeReadFile(conflict.path);
+      sources.discard(conflict.path);
+      pendingPreview = null;
+      const lineEnding = fresh.lineEnding ?? detectLineEnding(fresh.content);
+      const saveLineEnding = resolveSaveLineEnding(lineEnding, fresh.content);
+      const lfContent = normalizeToLf(fresh.content);
+      set({
+        watchedSourceContent: lfContent,
+        watchedSourceRevision: fresh.revision,
+        watchedSourceLineEnding: lineEnding,
+        watchedSourceSaveLineEnding: saveLineEnding,
+        lastConvertedSourceMarkdown: null,
+        lastWatchSyncAt: Date.now(),
+        sourceConflict: null,
+        canRetrySave: false,
+        errorMessage: null,
+      });
+      set({ saveStatus: computeIdleSaveStatus() });
+      useEditorStore.getState().showStatusNote(`Reloaded ${conflict.fileName} from disk`);
+      return true;
+    } catch (err) {
+      const ipc = parseIpcError(err, `Failed to reload ${conflict.fileName}`);
+      if (ipc.code === 'not_found') {
+        set((s) => ({
+          sourceConflict: s.sourceConflict
+            ? {
+                ...s.sourceConflict,
+                reason: 'deleted',
+                diskRevision: null,
+                diskContent: null,
+                diskError: null,
+                staleNotice: 'The source file was deleted on disk before it could be reloaded.',
+              }
+            : null,
+        }));
+      } else {
+        set({ errorMessage: formatIpcFailure(ipc, `Failed to reload ${conflict.fileName}`) });
+      }
+      return false;
+    } finally {
+      set({ isResolvingSourceConflict: false });
+    }
+  },
+
+  resolveSourceConflictOverwrite: async (): Promise<boolean> => {
+    const conflict = get().sourceConflict;
+    if (!conflict || get().isResolvingSourceConflict) return false;
+    set({ isResolvingSourceConflict: true, errorMessage: null });
+    try {
+      const expectedRev = conflict.reason === 'deleted' ? null : conflict.diskRevision;
+      const result = await invokeWriteFile(conflict.path, conflict.localContent, expectedRev);
+      if (result.status === 'conflict') {
+        set((s) => ({
+          sourceConflict: s.sourceConflict
+            ? {
+                ...s.sourceConflict,
+                reason: result.reason,
+                diskRevision: result.diskRevision,
+                diskContent: result.diskContent,
+                diskLineEnding: result.diskLineEnding ?? null,
+                diskError: result.diskError ?? null,
+                staleNotice:
+                  'The source file changed on disk again before your overwrite completed. Review and try again.',
+                detectedAt: Date.now(),
+              }
+            : null,
+          saveStatus: 'conflict',
+        }));
+        return false;
+      }
+
+      const latestLocal = get().sourceConflict?.localContent;
+      sources.discard(conflict.path);
+      pendingPreview = null;
+      const saveLineEnding = resolveSaveLineEnding(result.lineEnding, conflict.localContent);
+      set({
+        watchedSourceRevision: result.revision,
+        watchedSourceLineEnding: result.lineEnding,
+        watchedSourceSaveLineEnding: saveLineEnding,
+        lastWatchSyncAt: Date.now(),
+        sourceConflict: null,
+        canRetrySave: false,
+        errorMessage: null,
+      });
+      if (latestLocal !== undefined && latestLocal !== conflict.localContent) {
+        sources.schedule(conflict.path, latestLocal);
+      }
+      set({ saveStatus: computeIdleSaveStatus() });
+      useEditorStore
+        .getState()
+        .showStatusNote(
+          conflict.reason === 'deleted'
+            ? `Recreated ${conflict.fileName} on disk`
+            : `Overwrote ${conflict.fileName} on disk`,
+        );
+      return true;
+    } catch (err) {
+      set({
+        errorMessage: formatIpcFailure(err, `Failed to write ${conflict.fileName}`),
+      });
+      return false;
+    } finally {
+      set({ isResolvingSourceConflict: false });
+    }
+  },
+
+  resolveSourceConflictDiscard: async (): Promise<boolean> => {
+    const conflict = get().sourceConflict;
+    if (!conflict || get().isResolvingSourceConflict) return false;
+    set({ isResolvingSourceConflict: true, errorMessage: null });
+    try {
+      sources.discard(conflict.path);
+      pendingPreview = null;
+      deferredSourceUpdate = null;
+      const active = get().getActiveFile();
+      await invokeStopWatching();
+      set((s) => ({
+        watchedSourceName: null,
+        watchedSourcePath: null,
+        watchedSourceContent: '',
+        watchedSourceRevision: null,
+        watchedSourceLineEnding: 'lf',
+        watchedSourceSaveLineEnding: 'lf',
+        lastConvertedSourceMarkdown: null,
+        sourceConflict: null,
+        canRetrySave: false,
+        errorMessage: null,
+        files: active
+          ? s.files.map((f) =>
+              f.id === active.id
+                ? { ...f, linkedSource: undefined, linkedSourcePath: undefined }
+                : f,
+            )
+          : s.files,
+      }));
+      set({ saveStatus: computeIdleSaveStatus() });
+      syncEditorLanguage(null);
+      useEditorStore.getState().showStatusNote(`Discarded source edit and unlinked ${conflict.fileName}`);
+      return true;
+    } finally {
+      set({ isResolvingSourceConflict: false });
+    }
+  },
+
   clearError: () => set({ errorMessage: null }),
 }));
+
+useEditorStore.subscribe((next, prev) => {
+  if (
+    next.idlePhase !== prev.idlePhase &&
+    next.idlePhase !== 'RAW_ACTIVE' &&
+    next.idlePhase !== 'CONVERTING' &&
+    deferredSourceUpdate
+  ) {
+    replayDeferredSourceUpdate();
+  }
+});
 
 // Seed editor language metadata from the initial demo file (patterns.md <-> patterns.js).
 syncEditorLanguage(INITIAL_DEMO_FILES[0]?.linkedSource);

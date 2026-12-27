@@ -57,6 +57,7 @@ export const App: React.FC = () => {
   const applySourceFileUpdate = useWorkspaceStore((s) => s.applySourceFileUpdate);
   const handleNoteFileChanged = useWorkspaceStore((s) => s.handleNoteFileChanged);
   const noteConflict = useWorkspaceStore((s) => s.noteConflict);
+  const sourceConflict = useWorkspaceStore((s) => s.sourceConflict);
   const canRetrySave = useWorkspaceStore((s) => s.canRetrySave);
   const retrySave = useWorkspaceStore((s) => s.retrySave);
   const errorMessage = useWorkspaceStore((s) => s.errorMessage);
@@ -329,6 +330,50 @@ export const App: React.FC = () => {
                 size="sm"
                 icon={<X size={13} strokeWidth={1.75} />}
                 onClick={clearError}
+              />
+            </Stack>
+          </aside>
+        ) : sourceConflict && viewMode !== 'split' && !noteConflict ? (
+          <aside
+            role="alert"
+            aria-live="assertive"
+            style={{
+              position: 'fixed',
+              right: 'var(--spacing-3)',
+              bottom: 'var(--spacing-10)',
+              maxWidth: 'min(30rem, calc(100vw - var(--spacing-6)))',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--surface-popover)',
+              border: '1px solid var(--border-strong)',
+              borderLeft: '3px solid var(--state-paused)',
+              boxShadow: 'var(--shadow-popover)',
+              zIndex: 'var(--z-tooltip)',
+            }}
+          >
+            <Stack
+              direction="horizontal"
+              vAlign="center"
+              gap={2}
+              paddingInline={3}
+              paddingBlock={2}
+            >
+              <AlertCircle
+                size={15}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                style={{ color: 'var(--state-paused)', flexShrink: 0 }}
+              />
+              <Text
+                type="supporting"
+                style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
+              >
+                {`${sourceConflict.fileName} changed on disk. Resolve the source conflict in Split view before switching or closing.`}
+              </Text>
+              <Button
+                label="Open Split view"
+                variant="secondary"
+                size="sm"
+                onClick={() => setViewMode('split', window.innerWidth)}
               />
             </Stack>
           </aside>

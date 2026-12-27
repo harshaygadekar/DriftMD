@@ -40,6 +40,7 @@ export type SyncRegionUpdateResult =
         | 'no_region'
         | 'source_mismatch'
         | 'edited_by_hand'
+        | 'unclosed_fence'
         | SyncRegionInvalidReason;
     };
 
@@ -77,10 +78,14 @@ function splitLineSpans(text: string): LineSpan[] {
   return spans;
 }
 
-function normalizeSourceName(source: string): string {
+function extractBaseName(source: string): string {
   const cleaned = source.replace(/\\/g, '/').trim();
   const idx = cleaned.lastIndexOf('/');
-  return (idx >= 0 ? cleaned.slice(idx + 1) : cleaned).toLowerCase();
+  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+}
+
+function normalizeSourceName(source: string): string {
+  return extractBaseName(source).toLowerCase();
 }
 
 export function sourceNamesMatch(expectedSource: string, candidateSource: string): boolean {
@@ -89,9 +94,17 @@ export function sourceNamesMatch(expectedSource: string, candidateSource: string
   return a.length > 0 && a === b;
 }
 
-function sanitizeSourceAttr(sourceName: string): string {
-  const cleaned = sourceName.replace(/\\/g, '/').split('/').pop() ?? sourceName;
-  return cleaned.replace(/["\r\n]/g, '').trim() || 'source';
+function encodeSourceAttr(sourceName: string): string {
+  const base = extractBaseName(sourceName) || 'source';
+  return encodeURIComponent(base);
+}
+
+function decodeSourceAttr(rawAttr: string): string {
+  try {
+    return decodeURIComponent(rawAttr);
+  } catch {
+    return rawAttr;
+  }
 }
 
 export function renderSyncRegion(
@@ -99,7 +112,7 @@ export function renderSyncRegion(
   markdown: string,
   lineEnding: SaveLineEnding = 'lf',
 ): string {
-  const safeSource = sanitizeSourceAttr(sourceName);
+  const safeSource = encodeSourceAttr(sourceName);
   const bodyLf = normalizeToLf(markdown);
   const hash = hashSyncBody(bodyLf);
   const blockLf = `<!-- driftmd:sync source="${safeSource}" hash="${hash}" -->\n${bodyLf}\n<!-- /driftmd:sync -->`;
@@ -158,7 +171,7 @@ export function parseSyncRegion(note: string): SyncRegionParseResult {
         return { status: 'invalid', reason: 'duplicate_marker' };
       }
       openIdx = i;
-      openSource = strict[1];
+      openSource = decodeSourceAttr(strict[1]);
       openHash = strict[2];
       continue;
     }
@@ -221,6 +234,20 @@ export function applySyncRegionUpdate(
 
   const nextBlock = renderSyncRegion(parsed.source, convertedMarkdown, lineEnding);
   const nextNote = `${note.slice(0, parsed.from)}${nextBlock}${note.slice(parsed.to)}`;
+  const validated = parseSyncRegion(nextNote);
+  if (validated.status !== 'valid') {
+    return {
+      status: 'skipped',
+      reason: validated.status === 'invalid' ? validated.reason : 'unclosed_fence',
+    };
+  }
+  if (
+    validated.editedByHand ||
+    !sourceNamesMatch(validated.source, sourceName) ||
+    validated.body !== normalizeToLf(convertedMarkdown)
+  ) {
+    return { status: 'skipped', reason: 'malformed_marker' };
+  }
   return {
     status: 'updated',
     note: nextNote,
@@ -230,14 +257,17 @@ export function applySyncRegionUpdate(
 
 /**
  * Explicitly appends a new sync region below existing note content without
- * altering existing prose. Refuses if a region (valid or malformed) already exists.
+ * altering existing prose. Refuses if a region (valid or malformed) already exists
+ * or if the resulting candidate note cannot be cleanly parsed (e.g. unclosed fence).
  */
 export function insertSyncRegion(
   note: string,
   sourceName: string,
   convertedMarkdown: string,
   lineEnding: SaveLineEnding = 'lf',
-): { ok: true; note: string } | { ok: false; reason: 'already_exists' | SyncRegionInvalidReason } {
+):
+  | { ok: true; note: string }
+  | { ok: false; reason: 'already_exists' | 'unclosed_fence' | SyncRegionInvalidReason } {
   const parsed = parseSyncRegion(note);
   if (parsed.status === 'valid') {
     return { ok: false, reason: 'already_exists' };
@@ -247,13 +277,32 @@ export function insertSyncRegion(
   }
   const eol = lineEnding === 'crlf' ? '\r\n' : '\n';
   const region = renderSyncRegion(sourceName, convertedMarkdown, lineEnding);
+  let candidate: string;
   if (!note.trim()) {
-    return { ok: true, note: `${region}${eol}` };
+    candidate = `${region}${eol}`;
+  } else {
+    const separator =
+      note.endsWith('\r\n\r\n') || note.endsWith('\n\n')
+        ? ''
+        : note.endsWith('\r\n') || note.endsWith('\n')
+          ? eol
+          : `${eol}${eol}`;
+    candidate = `${note}${separator}${region}${eol}`;
   }
-  const separator = note.endsWith('\r\n\r\n') || note.endsWith('\n\n')
-    ? ''
-    : note.endsWith('\r\n') || note.endsWith('\n')
-      ? eol
-      : `${eol}${eol}`;
-  return { ok: true, note: `${note}${separator}${region}${eol}` };
+
+  const validated = parseSyncRegion(candidate);
+  if (validated.status !== 'valid') {
+    return {
+      ok: false,
+      reason: validated.status === 'invalid' ? validated.reason : 'unclosed_fence',
+    };
+  }
+  if (
+    validated.editedByHand ||
+    !sourceNamesMatch(validated.source, sourceName) ||
+    validated.body !== normalizeToLf(convertedMarkdown)
+  ) {
+    return { ok: false, reason: 'malformed_marker' };
+  }
+  return { ok: true, note: candidate };
 }
