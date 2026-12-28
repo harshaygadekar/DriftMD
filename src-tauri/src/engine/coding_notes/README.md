@@ -1,5 +1,71 @@
 # Heading choices on coding notes
 
+## Frozen hybrid (development only)
+
+This candidate combines capitalization, local context and the existing
+uncased DistilBERT checkpoint. No new training or editor integration.
+Evaluate **every** row, not just those the app would send to Ollama.
+
+| Development condition | Wrong / 300 | Missed / 150 titles | False prompts / 150 KEEP |
+| --- | ---: | ---: | ---: |
+| Two nonblank lines on each side where available | 35 (11.7%) | 34 | 1 |
+| Both context arrays empty | 65 (21.7%) | 64 | 1 |
+
+These are tuning results, **not** an independent test. All 65 rows without
+preceding text were titles; they account for 16 of the 30 net corrections.
+The remaining 235 rows had 27 errors with context and 41 without. The one
+false prompt in both runs was “Shorthand notation for strict dependencies”.
+Do not extrapolate to real traffic or select another variant on the final set.
+
+The initial variant (all words capitalized or model threshold 0.5, relaxed
+to 0.2 at section boundaries) made 68 errors with context. The frozen
+variant allows small connecting words in titles and uses explicit boundary
+signals (file opening, fence transitions) before falling back to the model
+at 0.95. This is a score cutoff, not a calibrated probability. Allow up to
+16 words and 120 characters, including questions. Reject likely logs,
+commands, code and multiline input first. Guards are heuristic: two lines
+cannot establish fence state or reliably distinguish prose from code.
+Keep full document protection and explicit review if integrating later.
+
+### Run the frozen candidate
+
+From this directory using the Python environment and model from the
+DistilBERT experiment below. For the exact run, verify SHA-256 of
+`model.safetensors` is `783a903fe5fa32df508d2fb7048f2787fd22b1d4894835c4fb7400807eb610cb`.
+The tokenizer is unchanged. Weights are local and not committed.
+
+```sh
+python -m unittest test_hybrid
+DRIFTMD_HYBRID_MODEL="$work/model" python -m unittest test_hybrid
+jq 'map({id,text,before,after})' hybrid-dev.json | python hybrid.py "$work/model"
+```
+
+The second command checks both scores through the command-line interface.
+The predictor reads an array, uses only text and the supplied neighbors
+for decisions, and returns one `{"id": ..., "heading": true|false}` per
+row, in order. It never generates replacement text.
+
+### Development data
+
+The fixed sample in hybrid-dev.json comes from four MIT-licensed TIL
+repositories (pinned revisions and notices in LICENSE-hybrid-dev).
+Each source is a repository-relative path and one-based line number.
+Counts per class: primalskill 42, taxigy 42, tbuehlmann 26, SimonMarquis 40.
+No case-insensitive target duplicates within the sample or against the
+355 training lines. Reserve these owners for development only.
+
+Sampled top-level Markdown ATX headings, paragraph lines and fenced code
+from non-README Markdown documents with markdown-it-py 4.0.0. Stripped
+leading metadata and heading markers, omitted setext underlines, preserved
+code comments and fence delimiters. Sampled unindented lines of 4–110
+characters with at least two words and a Latin letter; excluded long
+neighbors, links and potential sensitive strings. Balanced classes per
+owner with both short and longer prose, including 44 code negatives.
+Labels reflect the original Markdown, not human judgments on isolated
+lines. Logs are covered by guard tests, not a representative log corpus.
+
+## Original offline benchmark
+
 Run the offline experiment from the repository root (no downloads at inference):
 
 ```sh
