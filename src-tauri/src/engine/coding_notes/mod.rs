@@ -16,6 +16,14 @@ enum Method<'a> {
     Trained,
 }
 
+fn title_case(raw: &str) -> bool {
+    raw.lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .all(|word| word.starts_with(char::is_uppercase))
+}
+
 async fn evaluate(method: Method<'_>) {
     let mut cfg = ConversionConfig::default();
     let name = match method {
@@ -64,12 +72,7 @@ async fn evaluate(method: Method<'_>) {
             if candidate {
                 result.suggest_heading = match method {
                     Method::Trained => classifier::classify(&raw) == ollama::Choice::Heading,
-                    Method::TitleCase => raw
-                        .lines()
-                        .next()
-                        .unwrap()
-                        .split_whitespace()
-                        .all(|word| word.starts_with(char::is_uppercase)),
+                    Method::TitleCase => title_case(&raw),
                     _ => result.suggest_heading,
                 };
             }
@@ -150,4 +153,38 @@ async fn local_models() {
     for model in ["qwen3:0.6b", "qwen2.5:3b"] {
         evaluate(Method::Ollama(model)).await;
     }
+}
+
+#[derive(serde::Deserialize)]
+struct Line {
+    id: String,
+    text: String,
+}
+
+#[test]
+#[ignore = "run through heading_test/existing.py"]
+fn predict() {
+    let method = std::env::var("DRIFTMD_PREDICTOR").unwrap();
+    let lines: Vec<Line> = serde_json::from_reader(std::io::stdin()).unwrap();
+    let out: Vec<_> = lines
+        .iter()
+        .map(|line| {
+            let rules = convert_block(&make_req(&line.text, None, ConversionConfig::default()));
+            let candidate = !rules.changed && ollama::candidate(&line.text);
+            let heading = rules
+                .rules_applied
+                .iter()
+                .any(|rule| rule.starts_with("heading_"))
+                || match method.as_str() {
+                    "instant" => false,
+                    "title-case" => candidate && title_case(&line.text),
+                    "trained" => {
+                        candidate && classifier::classify(&line.text) == ollama::Choice::Heading
+                    }
+                    other => panic!("unknown predictor: {other}"),
+                };
+            serde_json::json!({"id": line.id, "heading": heading})
+        })
+        .collect();
+    println!("PREDICTIONS {}", serde_json::to_string(&out).unwrap());
 }

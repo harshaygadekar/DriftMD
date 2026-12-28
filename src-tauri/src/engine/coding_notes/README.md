@@ -23,6 +23,8 @@ A positive prediction means a rule created a heading or the model suggested
 one. Count every suggestion, before the UI's context check or user approval.
 KEEP means no **new heading**, not necessarily no other deterministic formatting.
 
+The newer 1,000-line test is in [heading_test](heading_test/README.md).
+
 ## DistilBERT experiment
 
 **Don't switch engines.** On the public sets DistilBERT matched the
